@@ -57,7 +57,13 @@ for cam in cams:
     fx, fy, cx, cy = c["calibration"][:4]
     Ks[cam] = gtsam.Cal3_S2(fx, fy, 0.0, cx, cy)
     T = np.array(c["Tic"], dtype=np.float64)
-    bps[cam] = gtsam.Pose3(gtsam.Rot3(T[:3, :3]), gtsam.Point3(*T[:3, 3]))
+    # BAKED extrinsic fix: device-constant ~2.9deg Tic rotation error (pinhole
+    # rectification frame vs factory fisheye frame), measured independently on
+    # R_01 [0.0089,-0.0476,0.0174] and R_03 [0.0126,-0.0537,0.0166] via online
+    # refinement — applied as the refinement does: bps <- R(-delta) * bps
+    EXT_FIX = np.array([0.01074, -0.05062, 0.01700])
+    Rd_fix = Rotation.from_rotvec(-EXT_FIX).as_matrix()
+    bps[cam] = gtsam.Pose3(gtsam.Rot3(Rd_fix @ T[:3, :3]), gtsam.Point3(*(Rd_fix @ T[:3, 3])))
 
 # ---- init trajectory + gravity pre-correction ----
 tr = np.loadtxt(a.init)
@@ -94,7 +100,7 @@ tracks = track_sequence(paths, min_len=a.min_track)
 print(f"{n} frames, {len(tracks)} tracks in {time.time()-t0:.0f}s", flush=True)
 
 ZERO_BIAS = gtsam.imuBias.ConstantBias(np.zeros(3), np.zeros(3))
-BIAS_W0 = gtsam.noiseModel.Diagonal.Sigmas(np.r_[0.1 * np.ones(3), 0.01 * np.ones(3)])
+BIAS_W0 = gtsam.noiseModel.Diagonal.Sigmas(np.r_[0.08 * np.ones(3), 0.008 * np.ones(3)])
 BIAS_TRACK = gtsam.noiseModel.Isotropic.Sigma(6, 5e-3)
 MA_NOISE = gtsam.noiseModel.Diagonal.Sigmas(np.r_[np.deg2rad(8.0) * np.ones(3), 0.20 * np.ones(3)])
 
@@ -112,8 +118,11 @@ while w0 < n - 10:
         elif w0 == 0:
             R_, P_ = init_pose(i)
             pose_i = gtsam.Pose3(gtsam.Rot3(R_), gtsam.Point3(*P_))
-            j0, j1 = max(i - 1, 0), min(i + 1, a.win - 1)
-            vel_i = (init_pose(j1)[1] - init_pose(j0)[1]) / (ts[j1] - ts[j0])
+            if i == 0:
+                vel_i = np.zeros(3)
+            else:
+                j0, j1 = max(i - 1, 0), min(i + 1, a.win - 1)
+                vel_i = (init_pose(j1)[1] - init_pose(j0)[1]) / (ts[j1] - ts[j0])
         else:
             pim = imu.preintegrate(ts[i - 1], ts[i], bias_cur)
             nav = pim.predict(gtsam.NavState(pose_i, vel_i), bias_cur)
@@ -124,7 +133,7 @@ while w0 < n - 10:
     if w0 == 0:
         g.push_back(gtsam.PriorFactorPose3(X(0), vals.atPose3(X(0)),
             gtsam.noiseModel.Diagonal.Sigmas(np.array([0.05, 0.05, 1e-3, 1e-4, 1e-4, 1e-4]))))
-        g.push_back(gtsam.PriorFactorVector(V(0), vals.atVector(V(0)), gtsam.noiseModel.Isotropic.Sigma(3, 0.05)))
+        g.push_back(gtsam.PriorFactorVector(V(0), np.zeros(3), gtsam.noiseModel.Isotropic.Sigma(3, 0.05)))
         g.push_back(gtsam.PriorFactorConstantBias(B(0), ZERO_BIAS, BIAS_W0))
     else:
         for i in range(w0, min(w0 + a.win - a.stride, w1)):
@@ -203,7 +212,7 @@ while w0 < n - 10:
             delta, *_ = np.linalg.lstsq(A, rhs, rcond=None)
             ang = np.degrees(np.linalg.norm(delta))
             bnorm = np.linalg.norm(rhs.reshape(-1, 3), axis=1).mean()
-            print(f"    [ext-refine {it_e}] mean|b_a| {bnorm:.3f}, delta {ang:.2f} deg", flush=True)
+            print(f"    [ext-refine {it_e}] mean|b_a| {bnorm:.3f}, delta {ang:.2f} deg, vec {np.round(delta, 5).tolist()}", flush=True)
             if ang < 0.25:
                 break
             Rd = Rotation.from_rotvec(-delta).as_matrix()
