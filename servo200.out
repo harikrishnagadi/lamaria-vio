@@ -1,0 +1,26 @@
+4774 frames -> 200 keyframes (stride 5)
+Using cache found in /home/hari/.cache/torch/hub/facebookresearch_dinov2_main
+Loading pretrained dinov2_vitg14 from torch hub
+  kf 10/200 t=7s extent=[3.2 3.3 5.8]m scale=4.90
+  kf 20/200 t=16s extent=[70.1 14.7 55.5]m scale=5.69
+  kf 30/200 t=25s extent=[414.1 427.6 579.6]m scale=3.47
+  kf 40/200 t=34s extent=[24813.   1635.4  6058. ]m scale=5.70
+    [scale-servo] kf50: s_w=10.000 spread=27.25 n_ratio=20 rc=0
+  kf 50/200 t=43s extent=[1600.1  846.    74.8]m scale=1.12
+  kf 60/200 t=52s extent=[9936.8 2563.1 6972.6]m scale=1.69
+Traceback (most recent call last):
+  File "/home/hari/lamaria/maslam/run_slam.py", line 89, in <module>
+    be.add_kf(ts, rc, world[wi])
+  File "/home/hari/lamaria/maslam/backend.py", line 57, in add_kf
+    self.isam.update(g, vv); self.est = self.isam.calculateEstimate()
+    ^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: 
+Indeterminant linear system detected while working near variable
+8646911284551352389 (Symbol: x69).
+
+Thrown when a linear system is ill-posed.  The most common cause for this
+error is having underconstrained variables.  Mathematically, the system is
+underdetermined.  See the GTSAM Doxygen documentation at
+http://borg.cc.gatech.edu/ on gtsam::IndeterminantLinearSystemException for
+more information.
+SERVO_EXIT=1

@@ -1,0 +1,42 @@
+########## R_06_medium ##########
+[R_06_medium/odo] Sim3=18.564404 SE3=27.453253 
+[R_06_medium/anchored] Sim3=18.693128 SE3=26.978127 anchors=1
+########## R_07_medium ##########
+[R_07_medium/odo] Sim3=15.088205 SE3=20.857913 
+[R_07_medium/anchored] Sim3=13.870200 SE3=24.314557 anchors=1
+########## R_08_hard ##########
+[R_08_hard/odo] Sim3=13.305531 SE3=13.548538 
+[R_08_hard/anchored] Sim3=13.280591 SE3=13.543186 anchors=1
+########## R_09_hard ##########
+[R_09_hard/odo] Sim3=24.173867 SE3=24.960921 
+[R_09_hard/anchored] Sim3=33.621013 SE3=33.641450 anchors=6
+########## R_10_hard ##########
+[R_10_hard/odo] Sim3=26.904527 SE3=30.478434 
+[R_10_hard/anchored] Sim3=33.857195 SE3=36.194954 anchors=1
+########## R_11_5cp ##########
+[R_11_5cp/odo] Sim3=5.757020 SE3=14.536187 
+[R_11_5cp/anchored] Sim3=5.527500 SE3=14.753271 anchors=3
+########## R_12_10cp ##########
+[R_12_10cp/odo] Sim3=10.406564 SE3=11.548278 
+[R_12_10cp/anchored] Sim3=10.381663 SE3=11.538456 anchors=1
+########## R_13_15cp ##########
+[R_13_15cp/odo] Sim3=31.594539 SE3=31.976681 
+[R_13_15cp/anchored] Sim3=27.155347 SE3=27.648209 anchors=17
+TABLE2_GPS_DONE
+seq          variant   ate_sim3   ate_se3    note
+R_06_medium  odo       18.564404  27.453253  
+R_06_medium  anchored  18.693128  26.978127  anchors=1
+R_07_medium  odo       15.088205  20.857913  
+R_07_medium  anchored  13.870200  24.314557  anchors=1
+R_08_hard    odo       13.305531  13.548538  
+R_08_hard    anchored  13.280591  13.543186  anchors=1
+R_09_hard    odo       24.173867  24.960921  
+R_09_hard    anchored  33.621013  33.641450  anchors=6
+R_10_hard    odo       26.904527  30.478434  
+R_10_hard    anchored  33.857195  36.194954  anchors=1
+R_11_5cp     odo       5.757020   14.536187  
+R_11_5cp     anchored  5.527500   14.753271  anchors=3
+R_12_10cp    odo       10.406564  11.548278  
+R_12_10cp    anchored  10.381663  11.538456  anchors=1
+R_13_15cp    odo       31.594539  31.976681  
+R_13_15cp    anchored  27.155347  27.648209  anchors=17

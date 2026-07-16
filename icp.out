@@ -1,0 +1,9 @@
+Using cache found in /home/hari/.cache/torch/hub/facebookresearch_dinov2_main
+Loading pretrained dinov2_vitg14 from torch hub
+DUMP_OK
+pointmap: 213,993 pts, LV95 center E=2683420 N=1247193
+LiDAR crop: 62,303 pts
+z ground-shift applied: 414.58m
+ICP: fitness=0.000 inlier_rmse=0.000m correction: |t|=264477.89m rot=5.72deg
+ICP_PROBE_WEAK
+ICP_EXIT=0

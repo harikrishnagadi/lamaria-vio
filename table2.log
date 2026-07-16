@@ -1,0 +1,9 @@
+===== R_01_easy odometry =====
+[R_01_easy/odo] Sim3=2.968841 SE3=3.004323
+===== R_02_easy odometry =====
+[R_02_easy/odo] Sim3=3.063090 SE3=10.894520
+===== R_03_easy odometry =====
+[R_03_easy/odo] Sim3=4.638924 SE3=8.703274
+===== R_04_medium odometry =====
+[R_04_medium/odo] Sim3=15.336482 SE3=15.417995
+===== R_05_medium odometry =====

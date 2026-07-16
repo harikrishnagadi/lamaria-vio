@@ -1,0 +1,190 @@
+9176 frames -> 1836 keyframes (stride 5)
+T_imu<-cam0 loaded; rot angle 104.6 deg
+Using cache found in /home/hari/.cache/torch/hub/facebookresearch_dinov2_main
+Loading pretrained dinov2_vitg14 from torch hub
+gravity init: window t=0.50s std=1.232 |g|=9.789
+  kf 10/1836 t=7s extent=[2.  1.6 0.4]m scale=2.10
+  kf 20/1836 t=16s extent=[2.  1.8 0.8]m scale=0.92
+  kf 30/1836 t=25s extent=[2.  2.2 0.9]m scale=1.18
+  kf 40/1836 t=34s extent=[2.  2.4 0.9]m scale=1.51
+  kf 50/1836 t=43s extent=[2.1 2.4 0.9]m scale=1.55
+  kf 60/1836 t=53s extent=[2.  2.3 1. ]m scale=1.27
+  kf 70/1836 t=62s extent=[2.9 2.3 1.1]m scale=4.68
+  kf 80/1836 t=71s extent=[11.4  4.7  1.7]m scale=5.23
+  kf 90/1836 t=80s extent=[17.9 12.1  2.1]m scale=4.58
+  kf 100/1836 t=89s extent=[23.6 17.5  2.4]m scale=4.46
+  kf 110/1836 t=98s extent=[30.5 28.   2.4]m scale=6.36
+  kf 120/1836 t=107s extent=[37.9 37.9  2.5]m scale=6.97
+  kf 130/1836 t=116s extent=[45.2 46.4  2.5]m scale=7.72
+  kf 140/1836 t=126s extent=[48.4 45.2  2.7]m scale=2.23
+  kf 150/1836 t=135s extent=[48.4 46.   2.8]m scale=1.74
+  kf 160/1836 t=144s extent=[48.6 45.8  2.8]m scale=3.17
+  kf 170/1836 t=153s extent=[49.4 45.3  2.9]m scale=2.03
+  kf 180/1836 t=162s extent=[50.9 45.1  3.3]m scale=2.00
+  kf 190/1836 t=171s extent=[49.5 46.5  3.5]m scale=8.36
+  kf 200/1836 t=181s extent=[56.8 48.8  4.1]m scale=8.43
+  kf 210/1836 t=190s extent=[68.6 49.2  3.9]m scale=7.09
+  kf 220/1836 t=199s extent=[78.5 48.   3.8]m scale=5.34
+  kf 230/1836 t=208s extent=[85.4 49.3  4.2]m scale=4.61
+  kf 240/1836 t=217s extent=[86.2 47.9  4.5]m scale=1.89
+  kf 250/1836 t=226s extent=[86.4 47.5  4.6]m scale=1.35
+  kf 260/1836 t=236s extent=[87.1 46.6  4.7]m scale=2.23
+  kf 270/1836 t=245s extent=[87.3 46.1  4.7]m scale=2.38
+  kf 280/1836 t=254s extent=[87.5 45.7  4.7]m scale=3.58
+  kf 290/1836 t=263s extent=[94.1 45.6  4.7]m scale=4.88
+  kf 300/1836 t=273s extent=[101.7  45.7   4.7]m scale=4.66
+  kf 310/1836 t=282s extent=[107.9  45.4   4.6]m scale=3.36
+  kf 320/1836 t=291s extent=[116.5  45.9   4.6]m scale=3.87
+  kf 330/1836 t=300s extent=[123.4  45.8   4.6]m scale=4.85
+  kf 340/1836 t=309s extent=[128.3  45.6   4.6]m scale=2.60
+  kf 350/1836 t=319s extent=[132.4  45.3   4.6]m scale=2.49
+  kf 360/1836 t=328s extent=[133.   45.9   4.6]m scale=2.30
+  kf 370/1836 t=337s extent=[133.   45.5   4.6]m scale=2.18
+  kf 380/1836 t=347s extent=[132.9  45.5   4.6]m scale=2.06
+  kf 390/1836 t=356s extent=[132.8  45.1   4.6]m scale=1.90
+  kf 400/1836 t=365s extent=[132.8  45.2   4.6]m scale=2.27
+  kf 410/1836 t=375s extent=[132.7  44.9   4.6]m scale=2.46
+  kf 420/1836 t=384s extent=[132.7  44.9   4.6]m scale=1.35
+  kf 430/1836 t=393s extent=[132.9  45.3   4.6]m scale=3.55
+  kf 440/1836 t=402s extent=[133.6  50.2   4.6]m scale=6.06
+  kf 450/1836 t=412s extent=[133.4  61.2   4.6]m scale=5.59
+  kf 460/1836 t=421s extent=[134.3  68.    4.6]m scale=3.99
+  kf 470/1836 t=430s extent=[134.7  74.9   4.6]m scale=3.29
+  kf 480/1836 t=440s extent=[134.5  83.5   4.6]m scale=4.88
+  kf 490/1836 t=449s extent=[133.8  93.    4.6]m scale=3.49
+  kf 500/1836 t=458s extent=[135.3  91.4   4.6]m scale=2.09
+  kf 510/1836 t=468s extent=[135.9  91.    4.6]m scale=1.20
+  kf 520/1836 t=477s extent=[138.3  90.5   4.6]m scale=2.54
+  kf 530/1836 t=486s extent=[136.   92.3   4.6]m scale=3.92
+  kf 540/1836 t=496s extent=[139.3  92.3   4.6]m scale=4.74
+  kf 550/1836 t=505s extent=[147.9  94.3   4.6]m scale=14.08
+  kf 560/1836 t=514s extent=[155.2  94.1   4.6]m scale=12.70
+  kf 570/1836 t=523s extent=[161.8  95.3   4.6]m scale=7.37
+  kf 580/1836 t=533s extent=[174.   97.6   4.6]m scale=8.32
+  kf 590/1836 t=542s extent=[180.3 102.    4.6]m scale=4.18
+  kf 600/1836 t=551s extent=[182.1 101.4   4.6]m scale=2.89
+  kf 610/1836 t=561s extent=[180.6 102.7   4.7]m scale=2.48
+  kf 620/1836 t=570s extent=[182.3 100.7   4.7]m scale=3.40
+  kf 630/1836 t=579s extent=[183.7  99.    4.7]m scale=2.19
+  kf 640/1836 t=589s extent=[184.7  97.6   5. ]m scale=4.53
+  kf 650/1836 t=598s extent=[187.4  95.8   5.3]m scale=9.04
+  kf 660/1836 t=607s extent=[184.1  99.9   5.3]m scale=4.49
+  kf 670/1836 t=617s extent=[182.6 102.6   5.6]m scale=6.58
+  kf 680/1836 t=626s extent=[183.6 105.1   5.8]m scale=4.43
+  kf 690/1836 t=635s extent=[182.7 110.    6.2]m scale=2.75
+  kf 700/1836 t=645s extent=[183.3 114.1   6.2]m scale=3.17
+  kf 710/1836 t=654s extent=[183.4 120.7   6.5]m scale=4.88
+  kf 720/1836 t=664s extent=[183.  126.8   7.1]m scale=5.09
+  kf 730/1836 t=673s extent=[180.3 131.3   7.3]m scale=2.02
+  kf 740/1836 t=683s extent=[178.7 134.7   7.4]m scale=4.85
+  kf 750/1836 t=692s extent=[178.9 143.8   7.7]m scale=7.52
+  kf 760/1836 t=702s extent=[180.1 155.4   8.2]m scale=11.00
+  kf 770/1836 t=712s extent=[180.6 164.6   8. ]m scale=11.72
+  kf 780/1836 t=721s extent=[179.8 167.1   8.2]m scale=12.92
+  kf 790/1836 t=731s extent=[180.3 176.5   8. ]m scale=4.80
+  kf 800/1836 t=740s extent=[181.7 177.3   8.1]m scale=2.31
+  kf 810/1836 t=749s extent=[182.2 177.6   8.1]m scale=2.23
+  kf 820/1836 t=759s extent=[181.3 177.2   8. ]m scale=3.84
+  kf 830/1836 t=768s extent=[181.4 177.1   8. ]m scale=2.69
+  kf 840/1836 t=778s extent=[180.2 176.    8. ]m scale=3.75
+  kf 850/1836 t=787s extent=[177.4 173.3   8.5]m scale=8.79
+  kf 860/1836 t=797s extent=[178.7 174.5   9.2]m scale=8.77
+  kf 870/1836 t=806s extent=[176.9 172.9  10.4]m scale=8.27
+  kf 880/1836 t=815s extent=[178.  179.8  11.4]m scale=7.88
+  kf 890/1836 t=825s extent=[177.9 188.5  12.4]m scale=16.67
+  kf 900/1836 t=834s extent=[177.6 194.8  13.1]m scale=11.04
+  kf 910/1836 t=844s extent=[177.  205.7  12.7]m scale=8.96
+  kf 920/1836 t=853s extent=[178.2 218.3  12. ]m scale=9.11
+  kf 930/1836 t=862s extent=[178.4 228.3  12.2]m scale=9.26
+  kf 940/1836 t=871s extent=[178.9 235.4  12.4]m scale=8.50
+  kf 950/1836 t=881s extent=[176.8 244.6  12.6]m scale=12.72
+  kf 960/1836 t=890s extent=[178.9 253.2  12.4]m scale=8.91
+  kf 970/1836 t=900s extent=[179.4 261.1  12.5]m scale=7.46
+  kf 980/1836 t=909s extent=[178.9 267.8  12.4]m scale=7.92
+  kf 990/1836 t=919s extent=[179.5 275.1  12.4]m scale=6.34
+  kf 1000/1836 t=928s extent=[180.6 278.1  12.3]m scale=4.46
+  kf 1010/1836 t=938s extent=[181.5 283.3  12.5]m scale=4.36
+  kf 1020/1836 t=947s extent=[181.5 287.1  12.4]m scale=3.42
+  kf 1030/1836 t=957s extent=[181.4 290.6  12.4]m scale=3.41
+  kf 1040/1836 t=966s extent=[180.9 290.6  12.4]m scale=4.87
+  kf 1050/1836 t=976s extent=[181.8 291.8  12.4]m scale=2.28
+  kf 1060/1836 t=985s extent=[181.  291.7  12.4]m scale=2.34
+  kf 1070/1836 t=995s extent=[181.5 291.8  12.4]m scale=2.61
+  kf 1080/1836 t=1004s extent=[182.5 292.   12.4]m scale=3.09
+  kf 1090/1836 t=1014s extent=[182.1 292.   12.4]m scale=3.91
+  kf 1100/1836 t=1023s extent=[182.3 292.   12.4]m scale=4.05
+  kf 1110/1836 t=1033s extent=[182.7 294.1  12.4]m scale=2.96
+  kf 1120/1836 t=1043s extent=[183.  298.8  12.4]m scale=4.55
+  kf 1130/1836 t=1053s extent=[182.9 303.6  12.4]m scale=7.01
+  kf 1140/1836 t=1062s extent=[182.3 306.5  12.4]m scale=3.24
+  kf 1150/1836 t=1072s extent=[182.2 310.2  12.4]m scale=2.61
+  kf 1160/1836 t=1081s extent=[180.8 308.9  12.4]m scale=2.51
+  kf 1170/1836 t=1091s extent=[183.4 313.   12.4]m scale=4.25
+  kf 1180/1836 t=1101s extent=[181.2 309.8  12.4]m scale=3.27
+  kf 1190/1836 t=1110s extent=[181.2 309.7  12.4]m scale=1.62
+  kf 1200/1836 t=1120s extent=[182.5 318.2  12.5]m scale=5.37
+  kf 1210/1836 t=1129s extent=[182.8 325.1  12.9]m scale=3.93
+  kf 1220/1836 t=1139s extent=[182.7 333.1  13.5]m scale=5.24
+  kf 1230/1836 t=1149s extent=[182.5 339.6  14.2]m scale=9.25
+  kf 1240/1836 t=1159s extent=[182.5 347.1  14.7]m scale=4.97
+  kf 1250/1836 t=1169s extent=[182.5 354.9  14.7]m scale=4.95
+  kf 1260/1836 t=1178s extent=[181.6 364.3  15.1]m scale=7.96
+  kf 1270/1836 t=1188s extent=[182.6 366.9  15.2]m scale=2.25
+  kf 1280/1836 t=1198s extent=[181.8 367.7  15.1]m scale=2.36
+  kf 1290/1836 t=1208s extent=[182.  367.6  15.1]m scale=1.31
+  kf 1300/1836 t=1218s extent=[182.7 367.8  15.1]m scale=2.81
+  kf 1310/1836 t=1228s extent=[183.1 368.1  15.1]m scale=3.61
+  kf 1320/1836 t=1238s extent=[182.9 370.   15.5]m scale=6.38
+  kf 1330/1836 t=1248s extent=[182.9 373.9  16.1]m scale=3.98
+  kf 1340/1836 t=1258s extent=[182.9 378.3  16.7]m scale=4.69
+  kf 1350/1836 t=1268s extent=[182.7 382.8  17.2]m scale=5.38
+  kf 1360/1836 t=1277s extent=[182.6 384.8  17.4]m scale=4.25
+  kf 1370/1836 t=1287s extent=[182.5 385.5  17.3]m scale=1.88
+  kf 1380/1836 t=1297s extent=[182.  385.   17.5]m scale=1.49
+  kf 1390/1836 t=1307s extent=[181.7 384.6  17.4]m scale=1.59
+  kf 1400/1836 t=1317s extent=[181.6 384.5  17.6]m scale=1.57
+  kf 1410/1836 t=1327s extent=[181.8 384.7  17.5]m scale=4.39
+  kf 1420/1836 t=1337s extent=[180.6 382.8  17.6]m scale=8.06
+  kf 1430/1836 t=1347s extent=[181.  384.9  17.9]m scale=3.08
+  kf 1440/1836 t=1357s extent=[180.8 386.3  17.9]m scale=4.27
+  kf 1450/1836 t=1367s extent=[181.1 388.9  18.5]m scale=3.90
+  kf 1460/1836 t=1376s extent=[181.1 392.4  18.9]m scale=5.47
+  kf 1470/1836 t=1386s extent=[181.3 398.8  19. ]m scale=4.41
+  kf 1480/1836 t=1396s extent=[180.9 401.7  19.1]m scale=3.69
+  kf 1490/1836 t=1406s extent=[181.1 412.   19. ]m scale=2.56
+  kf 1500/1836 t=1416s extent=[181.2 420.7  19. ]m scale=2.61
+  kf 1510/1836 t=1425s extent=[181.2 427.9  19.5]m scale=2.75
+  kf 1520/1836 t=1435s extent=[181.3 431.4  21.5]m scale=2.52
+  kf 1530/1836 t=1445s extent=[181.1 435.1  22.5]m scale=2.66
+  kf 1540/1836 t=1455s extent=[181.4 436.3  22.7]m scale=3.48
+  kf 1550/1836 t=1465s extent=[182.  438.   22.6]m scale=0.82
+  kf 1560/1836 t=1475s extent=[181.7 437.2  22.6]m scale=1.09
+  kf 1570/1836 t=1484s extent=[181.2 435.7  22.6]m scale=1.44
+  kf 1580/1836 t=1494s extent=[181.3 435.9  22.6]m scale=1.59
+  kf 1590/1836 t=1504s extent=[181.5 436.6  22.6]m scale=1.88
+  kf 1600/1836 t=1513s extent=[181.3 438.6  22.6]m scale=4.14
+  kf 1610/1836 t=1523s extent=[181.2 443.3  25.7]m scale=2.58
+  kf 1620/1836 t=1533s extent=[181.3 447.6  28.2]m scale=2.39
+  kf 1630/1836 t=1543s extent=[181.3 451.7  29.6]m scale=3.18
+  kf 1640/1836 t=1553s extent=[180.9 458.4  29.3]m scale=5.61
+  kf 1650/1836 t=1562s extent=[181.2 464.7  29.6]m scale=3.67
+  kf 1660/1836 t=1572s extent=[181.1 467.   29.6]m scale=4.75
+  kf 1670/1836 t=1582s extent=[181.3 468.4  29.7]m scale=1.93
+  kf 1680/1836 t=1592s extent=[180.9 467.8  29.7]m scale=1.27
+  kf 1690/1836 t=1601s extent=[181.1 468.3  29.7]m scale=2.04
+  kf 1700/1836 t=1611s extent=[181.4 469.3  29.7]m scale=3.44
+  kf 1710/1836 t=1621s extent=[181.  469.7  30.3]m scale=9.92
+  kf 1720/1836 t=1631s extent=[181.  477.6  31.2]m scale=6.86
+  kf 1730/1836 t=1640s extent=[181.1 486.2  31.5]m scale=9.43
+  kf 1740/1836 t=1650s extent=[181.1 490.6  31.9]m scale=6.03
+  kf 1750/1836 t=1660s extent=[181.5 493.1  32. ]m scale=3.30
+  kf 1760/1836 t=1670s extent=[180.7 490.7  31.9]m scale=2.99
+  kf 1770/1836 t=1680s extent=[180.  488.2  32. ]m scale=4.46
+  kf 1780/1836 t=1689s extent=[179.9 487.9  32.1]m scale=4.02
+  kf 1790/1836 t=1699s extent=[179.7 486.9  32.2]m scale=5.74
+  kf 1800/1836 t=1709s extent=[179.8 487.3  32.9]m scale=7.45
+  kf 1810/1836 t=1719s extent=[180.  488.   32.9]m scale=5.65
+  kf 1820/1836 t=1729s extent=[179.7 486.9  32.9]m scale=5.40
+  kf 1830/1836 t=1739s extent=[179.6 486.4  33. ]m scale=7.75
+SLAM_DONE 1836 keyframes in 1744s downgraded=0 loops=0
+S119_EXIT=0

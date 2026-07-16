@@ -1,0 +1,71 @@
+=== [sequence_4_10] ODOMETRY ===
+gravity init: window t=1.25s std=0.396 |g|=9.686
+T_imu<-cam0 loaded; rot angle 105.0 deg
+Using cache found in /home/hari/.cache/torch/hub/facebookresearch_dinov2_main
+Loading pretrained dinov2_vitg14 from torch hub
+  kf 10/2841 t=7s extent=[1.1 1.5 0.3]m scale=1.81
+  kf 20/2841 t=16s extent=[3.  3.7 1.8]m scale=3.14
+  kf 30/2841 t=25s extent=[2.8 3.8 3.7]m scale=1.37
+  kf 40/2841 t=34s extent=[2.8 4.1 5.4]m scale=1.12
+  kf 50/2841 t=43s extent=[2.8 4.1 5.8]m scale=2.92
+  kf 60/2841 t=52s extent=[3.5 4.7 5.6]m scale=4.98
+  kf 70/2841 t=62s extent=[4.9 8.9 5.8]m scale=2.33
+  kf 90/2841 t=80s extent=[10.5 12.5  4.7]m scale=5.23
+  kf 100/2841 t=89s extent=[16.5 12.3  4.4]m scale=5.22
+  kf 110/2841 t=98s extent=[22.2 13.4  4.3]m scale=4.68
+  kf 120/2841 t=107s extent=[25.8 17.7  4.3]m scale=3.93
+  kf 130/2841 t=116s extent=[27.4 21.6  4.4]m scale=5.24
+  kf 140/2841 t=125s extent=[30.8 29.9  4.4]m scale=5.18
+  kf 160/2841 t=144s extent=[46.2 48.4  4.4]m scale=7.38
+  kf 170/2841 t=153s extent=[47.6 55.2  4.3]m scale=7.87
+  kf 180/2841 t=162s extent=[51.  59.9  4.3]m scale=9.60
+  kf 190/2841 t=171s extent=[55.5 65.9  4.3]m scale=7.04
+  kf 200/2841 t=180s extent=[59.2 67.6  4.6]m scale=2.42
+  kf 210/2841 t=189s extent=[59.6 67.5  4.9]m scale=2.96
+  kf 220/2841 t=199s extent=[62.5 64.9  4.9]m scale=2.62
+  kf 240/2841 t=217s extent=[62.3 65.   4.9]m scale=4.79
+  kf 280/2841 t=253s extent=[65.4 69.8  4.9]m scale=9.36
+  kf 290/2841 t=263s extent=[67.5 75.   4.9]m scale=7.90
+  kf 300/2841 t=272s extent=[68.  82.1  6. ]m scale=8.08
+  kf 310/2841 t=281s extent=[70.7 88.2  7.3]m scale=5.13
+  kf 320/2841 t=290s extent=[76.  93.8  8.4]m scale=4.15
+  kf 330/2841 t=299s extent=[77.2 96.4  9.1]m scale=1.37
+  kf 340/2841 t=309s extent=[79.2 98.2  9.1]m scale=3.00
+  kf 350/2841 t=318s extent=[84.4 97.6  9. ]m scale=3.16
+  kf 360/2841 t=327s extent=[89.1 97.1  9. ]m scale=2.50
+  kf 370/2841 t=336s extent=[92.7 97.   9.4]m scale=2.10
+  kf 380/2841 t=346s extent=[95.3 96.7  9.9]m scale=1.82
+  kf 390/2841 t=355s extent=[94.8 97.7 10.4]m scale=1.90
+  kf 400/2841 t=364s extent=[96.4 98.1 10.5]m scale=2.41
+  kf 410/2841 t=373s extent=[100.8  98.7  10.6]m scale=3.69
+  kf 430/2841 t=392s extent=[109.6  95.7  11.5]m scale=1.21
+  kf 450/2841 t=410s extent=[110.9  95.4  11.6]m scale=1.34
+  kf 460/2841 t=420s extent=[110.7  95.4  11.8]m scale=1.53
+  kf 470/2841 t=429s extent=[110.6  95.5  11.8]m scale=3.73
+  kf 490/2841 t=447s extent=[111.4  94.8  11.8]m scale=6.57
+  kf 500/2841 t=457s extent=[113.3  94.3  12.3]m scale=3.67
+  kf 520/2841 t=475s extent=[117.1  93.4  12.4]m scale=3.92
+  kf 530/2841 t=484s extent=[116.8  93.9  12.8]m scale=3.36
+  kf 540/2841 t=494s extent=[123.1  92.8  14.2]m scale=3.80
+  kf 550/2841 t=503s extent=[124.6  93.1  14.3]m scale=6.08
+  kf 560/2841 t=512s extent=[129.2  93.4  15.7]m scale=4.71
+  kf 570/2841 t=521s extent=[131.9  93.9  15.6]m scale=5.42
+  kf 620/2841 t=568s extent=[141.6  93.8  16.1]m scale=1.40
+  kf 630/2841 t=577s extent=[142.2  93.1  16.5]m scale=2.15
+  kf 640/2841 t=586s extent=[142.4  92.7  16.6]m scale=1.94
+  kf 660/2841 t=605s extent=[148.6  92.3  17. ]m scale=7.95
+  kf 670/2841 t=614s extent=[152.8  92.2  18. ]m scale=3.04
+  kf 680/2841 t=623s extent=[155.6  92.3  18.7]m scale=3.43
+  kf 690/2841 t=633s extent=[158.5  92.3  19. ]m scale=2.98
+  kf 700/2841 t=642s extent=[163.8  92.7  19.7]m scale=6.57
+  kf 710/2841 t=651s extent=[174.8  92.3  20.8]m scale=9.62
+  kf 720/2841 t=661s extent=[180.1  92.5  20.6]m scale=6.12
+  kf 730/2841 t=670s extent=[189.7  91.1  20.6]m scale=8.09
+  kf 780/2841 t=717s extent=[192.   91.7  20.5]m scale=8.59
+  kf 800/2841 t=736s extent=[192.   90.4  20.6]m scale=7.93
+  kf 850/2841 t=783s extent=[191.6  88.4  20.6]m scale=4.81
+  kf 860/2841 t=792s extent=[191.8  88.8  20.6]m scale=8.87
+  kf 880/2841 t=811s extent=[191.7  88.5  20.5]m scale=10.14
+  kf 890/2841 t=821s extent=[191.9  88.9  20.5]m scale=5.94
+  kf 900/2841 t=830s extent=[191.7  89.6  20.5]m scale=7.74
+  kf 920/2841 t=849s extent=[191.4 100.9  20.5]m scale=8.38

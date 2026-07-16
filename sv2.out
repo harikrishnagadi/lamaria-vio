@@ -1,0 +1,32 @@
+4774 frames -> 200 keyframes (stride 5)
+Using cache found in /home/hari/.cache/torch/hub/facebookresearch_dinov2_main
+Loading pretrained dinov2_vitg14 from torch hub
+  kf 10/200 t=7s extent=[3.9 2.1 4.1]m scale=4.90
+  kf 20/200 t=16s extent=[7.6 3.3 4.5]m scale=5.69
+  kf 30/200 t=25s extent=[8.8 4.2 4.6]m scale=3.47
+  kf 40/200 t=34s extent=[22.9  5.5 16.3]m scale=5.70
+    [scale-servo] kf50: s_w=2.000 spread=0.88 n_ratio=20 rc=1
+  kf 50/200 t=43s extent=[7.6 4.7 5.7]m scale=1.12
+  kf 60/200 t=52s extent=[27.4 23.1 31.7]m scale=1.69
+  kf 70/200 t=61s extent=[207.   37.8 198.8]m scale=1.40
+  kf 80/200 t=70s extent=[3362.4 7768.3 6824.6]m scale=1.89
+  kf 90/200 t=79s extent=[20133.6 29398.8 60806. ]m scale=2.20
+    [scale-servo] kf100: s_w=2.000 spread=1.61 n_ratio=21 rc=1
+  kf 100/200 t=88s extent=[46828.3 59079.3 53530.3]m scale=4.58
+  kf 110/200 t=97s extent=[398893.5 219781.3 195934. ]m scale=2.10
+Traceback (most recent call last):
+  File "/home/hari/lamaria/maslam/run_slam.py", line 92, in <module>
+    be.add_kf(ts, rc, world[wi])
+  File "/home/hari/lamaria/maslam/backend.py", line 63, in add_kf
+    self.isam.update(g, vv); self.est = self.isam.calculateEstimate()
+    ^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: 
+Indeterminant linear system detected while working near variable
+8502796096475496559 (Symbol: v111).
+
+Thrown when a linear system is ill-posed.  The most common cause for this
+error is having underconstrained variables.  Mathematically, the system is
+underdetermined.  See the GTSAM Doxygen documentation at
+http://borg.cc.gatech.edu/ on gtsam::IndeterminantLinearSystemException for
+more information.
+SV2_EXIT=1

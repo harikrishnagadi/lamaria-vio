@@ -1,0 +1,34 @@
+4774 frames -> 300 keyframes (stride 5)
+Using cache found in /home/hari/.cache/torch/hub/facebookresearch_dinov2_main
+Loading pretrained dinov2_vitg14 from torch hub
+  kf 10/300 t=8s extent=[0.7 0.9 1.8]m scale=4.90
+  kf 20/300 t=18s extent=[2.1 3.1 3.1]m scale=5.69
+  kf 30/300 t=30s extent=[1.1 3.5 4.2]m scale=3.47
+  kf 40/300 t=40s extent=[7.2 8.3 8.3]m scale=5.70
+  kf 50/300 t=50s extent=[8.2 8.2 9.5]m scale=1.12
+  kf 60/300 t=62s extent=[11.6  5.9 10.5]m scale=1.69
+  kf 70/300 t=74s extent=[10.3  5.5 16.1]m scale=1.40
+  kf 80/300 t=84s extent=[10.6  5.4 19.6]m scale=1.89
+  kf 90/300 t=94s extent=[10.1  5.5 18.5]m scale=2.20
+  kf 100/300 t=105s extent=[10.1  6.3 16.4]m scale=4.58
+  kf 110/300 t=115s extent=[10.1 10.6 16.1]m scale=2.10
+  kf 120/300 t=126s extent=[10.7 14.3 19.6]m scale=3.22
+  kf 130/300 t=136s extent=[10.6 16.5 23.7]m scale=3.02
+  kf 140/300 t=146s extent=[10.2 23.5 25.5]m scale=7.68
+  kf 150/300 t=156s extent=[ 9.9 24.1 27.9]m scale=9.67
+  kf 160/300 t=166s extent=[14.6 23.4 30.3]m scale=7.44
+  kf 170/300 t=178s extent=[17.5 23.3 34.2]m scale=7.63
+  kf 180/300 t=189s extent=[19.5 23.4 36.1]m scale=6.36
+  kf 190/300 t=199s extent=[21.2 27.3 38. ]m scale=6.51
+  kf 200/300 t=210s extent=[20.7 29.7 40.3]m scale=4.14
+  kf 210/300 t=221s extent=[23.3 26.6 39. ]m scale=1.47
+  kf 220/300 t=231s extent=[23.6 26.1 39.4]m scale=1.18
+  kf 230/300 t=242s extent=[23.5 26.2 39.8]m scale=1.72
+  kf 240/300 t=254s extent=[23.4 26.4 40.2]m scale=2.18
+  kf 250/300 t=263s extent=[23.1 26.7 41. ]m scale=1.48
+  kf 260/300 t=275s extent=[23.4 26.4 41.9]m scale=1.52
+  kf 270/300 t=287s extent=[25.3 26.3 42.7]m scale=2.61
+  kf 280/300 t=299s extent=[23.8 26.6 42.9]m scale=5.16
+  kf 290/300 t=309s extent=[28.3 27.7 45.2]m scale=3.86
+SLAM_DONE 300 keyframes in 318s downgraded=0 loops=0
+VFIX_EXIT=0

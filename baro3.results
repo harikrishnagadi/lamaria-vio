@@ -1,0 +1,13 @@
+R_09_hard: rmse=49.25 median=49.27 p90=67.51 max=88.67
+   first10%=64.97 last10%=58.44 5seg_rmse=[67.4, 30.1, 44.5, 46.2, 50.7]
+   coverage: 100% of est matched, spans 100% of gt; extent ratio est/gt: [1.   0.8  1.18]
+   VERDICT: UNIFORM-DRIFT
+R_10_hard: rmse=138.22 median=139.63 p90=208.47 max=233.59
+   first10%=108.33 last10%=110.20 5seg_rmse=[155.5, 156.8, 59.6, 169.4, 120.4]
+   coverage: 100% of est matched, spans 100% of gt; extent ratio est/gt: [0.99 0.55 1.42]
+   VERDICT: UNIFORM-DRIFT
+R_13_15cp: rmse=37.61 median=29.13 p90=62.51 max=71.11
+   first10%=46.19 last10%=64.83 5seg_rmse=[39.4, 23.3, 33.7, 20.9, 58.3]
+   coverage: 41% of est matched, spans 100% of gt; extent ratio est/gt: [1.29 0.78 1.18]
+   VERDICT: UNIFORM-DRIFT
+BARO3_DONE

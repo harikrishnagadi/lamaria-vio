@@ -1,0 +1,27 @@
+########## R_01_easy ##########
+[R_01_easy/odo] Sim3=2.968841 SE3=3.004323 
+[R_01_easy/anchored] Sim3=2.968841 SE3=3.004323 anchors=0
+########## R_02_easy ##########
+[R_02_easy/odo] Sim3=3.063090 SE3=10.894520 
+[R_02_easy] georef FAILED (see R_02_easy_georef.log)
+########## R_03_easy ##########
+[R_03_easy/odo] Sim3=4.638924 SE3=8.703274 
+[R_03_easy] georef FAILED (see R_03_easy_georef.log)
+########## R_04_medium ##########
+[R_04_medium/odo] Sim3=15.336482 SE3=15.417995 
+[R_04_medium/anchored] Sim3=15.336482 SE3=15.417995 anchors=0
+########## R_05_medium ##########
+[R_05_medium/odo] Sim3= SE3= 
+[R_05_medium] georef FAILED (see R_05_medium_georef.log)
+TABLE2_GPS_DONE
+seq          variant   ate_sim3   ate_se3    note
+R_01_easy    odo       2.968841   3.004323   
+R_01_easy    anchored  2.968841   3.004323   anchors=0
+R_02_easy    odo       3.063090   10.894520  
+R_02_easy    anchored  -          -          georef_failed
+R_03_easy    odo       4.638924   8.703274   
+R_03_easy    anchored  -          -          georef_failed
+R_04_medium  odo       15.336482  15.417995  
+R_04_medium  anchored  15.336482  15.417995  anchors=0
+R_05_medium  odo       -          -          
+R_05_medium  anchored  -          -          georef_failed

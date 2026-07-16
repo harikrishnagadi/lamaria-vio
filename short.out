@@ -1,0 +1,10 @@
+4774 frames -> 60 keyframes (stride 5)
+Using cache found in /home/hari/.cache/torch/hub/facebookresearch_dinov2_main
+Loading pretrained dinov2_vitg14 from torch hub
+  kf 10/60 t=9s extent=[1.2 1.2 2.8]m scale=4.90
+  kf 20/60 t=20s extent=[1.6 4.9 7.8]m scale=5.69
+  kf 30/60 t=32s extent=[1.8 2.7 6. ]m scale=3.47
+  kf 40/60 t=44s extent=[21.5  8.4 11.8]m scale=5.70
+  kf 50/60 t=55s extent=[13.3  2.2 14.3]m scale=1.12
+SLAM_DONE 60 keyframes in 66s
+SHORT_EXIT=0

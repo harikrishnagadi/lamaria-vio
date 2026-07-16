@@ -1,0 +1,13 @@
+pointmap: 213,993 pts, LV95 center E=2683420 N=1247193
+LiDAR crop: 62,321 pts
+z ground-shift applied: 409.34m
+  icp@5.0m: fitness=0.999 rmse=1.146
+  icp@2.0m: fitness=0.911 rmse=0.821
+  icp@0.8m: fitness=0.595 rmse=0.382
+ICP: fitness=0.595 inlier_rmse=0.382m correction: |t|=2.50m rot=12.41deg
+ICP_PROBE_OK
+ICP2_EXIT=0
+densified: 2027 kf -> 20260 frames -> /tmp/s120_dense.txt
+[2026/07/09 17:09:46 lamaria INFO] CP Score: 78.5406
+[2026/07/09 17:09:46 lamaria INFO] CP Recall @ 1m: 76.9231
+ALL_DONE

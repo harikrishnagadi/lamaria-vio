@@ -1,0 +1,276 @@
+14065 frames -> 2813 keyframes (stride 5)
+Using cache found in /home/hari/.cache/torch/hub/facebookresearch_dinov2_main
+Loading pretrained dinov2_vitg14 from torch hub
+  kf 10/2813 t=7s extent=[0.8 0.7 0.3]m scale=2.04
+  kf 20/2813 t=16s extent=[0.7 1.2 1.1]m scale=2.40
+  kf 30/2813 t=25s extent=[0.7 1.2 1.7]m scale=2.45
+  kf 40/2813 t=34s extent=[4.5 4.6 2.2]m scale=4.77
+  kf 50/2813 t=43s extent=[8.9 5.6 5.4]m scale=2.60
+  kf 60/2813 t=52s extent=[9.7 6.7 4.1]m scale=2.13
+  kf 70/2813 t=61s extent=[10.5  6.5  6.3]m scale=2.30
+  kf 80/2813 t=70s extent=[8.7 8.9 6.9]m scale=1.93
+  kf 90/2813 t=79s extent=[8.6 8.  6.2]m scale=1.80
+  kf 100/2813 t=88s extent=[8.2 8.3 9. ]m scale=2.37
+  kf 110/2813 t=98s extent=[8.2 8.7 8.2]m scale=1.88
+  kf 120/2813 t=107s extent=[9.3 9.3 9.4]m scale=2.36
+  kf 130/2813 t=116s extent=[ 9.   9.8 10.4]m scale=1.01
+  kf 140/2813 t=125s extent=[10.1 10.3 11.7]m scale=3.12
+  kf 150/2813 t=134s extent=[11.3 10.1 11.7]m scale=2.96
+  kf 160/2813 t=143s extent=[15.2 10.5 13.7]m scale=2.40
+  kf 170/2813 t=152s extent=[18.9 16.1 16.7]m scale=3.50
+  kf 180/2813 t=161s extent=[19.7 19.1 19. ]m scale=4.10
+  kf 190/2813 t=170s extent=[20.6 19.7 20.6]m scale=1.32
+  kf 200/2813 t=179s extent=[20.2 19.6 19.1]m scale=0.67
+  kf 210/2813 t=189s extent=[20.5 19.3 19.2]m scale=0.91
+  kf 220/2813 t=198s extent=[20.7 19.4 19.7]m scale=1.02
+  kf 230/2813 t=207s extent=[21. 19. 20.]m scale=0.79
+  kf 240/2813 t=216s extent=[21.1 18.9 20.9]m scale=0.75
+  kf 250/2813 t=225s extent=[21.4 18.7 20.9]m scale=0.90
+  kf 260/2813 t=234s extent=[21.3 19.5 20.9]m scale=2.72
+  kf 270/2813 t=243s extent=[21.7 21.6 22.9]m scale=3.27
+  kf 280/2813 t=253s extent=[22.  23.4 23.9]m scale=2.95
+  kf 290/2813 t=262s extent=[21.8 26.2 25.5]m scale=2.72
+  kf 300/2813 t=271s extent=[21.9 28.6 26.8]m scale=2.60
+  kf 310/2813 t=280s extent=[21.7 31.8 28.6]m scale=2.47
+  kf 320/2813 t=289s extent=[22.  34.1 30. ]m scale=1.91
+  kf 330/2813 t=298s extent=[22.1 34.9 29.8]m scale=1.10
+  kf 340/2813 t=307s extent=[22.3 35.7 30. ]m scale=0.72
+  kf 350/2813 t=317s extent=[22.2 35.7 30. ]m scale=0.75
+  kf 360/2813 t=326s extent=[22.3 35.8 29.9]m scale=0.73
+  kf 370/2813 t=335s extent=[22.3 36.  30.4]m scale=1.43
+  kf 380/2813 t=344s extent=[22.2 35.8 30.3]m scale=0.68
+  kf 390/2813 t=353s extent=[22.3 35.9 30.3]m scale=1.29
+  kf 400/2813 t=362s extent=[22.3 35.9 31.4]m scale=1.28
+  kf 410/2813 t=372s extent=[22.3 36.  31.9]m scale=0.86
+  kf 420/2813 t=381s extent=[22.3 35.9 32.4]m scale=0.67
+  kf 430/2813 t=390s extent=[22.2 35.7 32.2]m scale=1.42
+  kf 440/2813 t=399s extent=[22.4 36.8 32.4]m scale=1.26
+  kf 450/2813 t=408s extent=[22.1 36.9 33.1]m scale=2.61
+  kf 460/2813 t=417s extent=[23.6 39.6 35.3]m scale=2.10
+  kf 470/2813 t=427s extent=[24.  41.5 37.7]m scale=2.04
+  kf 480/2813 t=436s extent=[24.2 41.5 38.3]m scale=2.00
+  kf 490/2813 t=445s extent=[24.5 41.3 39.3]m scale=1.16
+  kf 500/2813 t=454s extent=[25.3 40.8 39. ]m scale=0.82
+  kf 510/2813 t=463s extent=[25.4 41.5 39. ]m scale=1.43
+  kf 520/2813 t=473s extent=[25.7 41.5 38.8]m scale=1.09
+  kf 530/2813 t=482s extent=[25.3 41.7 39. ]m scale=1.55
+  kf 540/2813 t=491s extent=[25.6 41.6 38.7]m scale=1.24
+  kf 550/2813 t=500s extent=[25.5 41.7 38.8]m scale=1.00
+  kf 560/2813 t=509s extent=[26.1 41.8 38.8]m scale=2.25
+  kf 570/2813 t=519s extent=[26.  41.4 39.5]m scale=2.00
+  kf 580/2813 t=528s extent=[25.9 42.6 41.2]m scale=2.28
+  kf 590/2813 t=537s extent=[28.2 46.2 42.9]m scale=2.51
+  kf 600/2813 t=546s extent=[29.9 49.9 45.1]m scale=2.18
+  kf 610/2813 t=556s extent=[30.6 50.5 46.6]m scale=2.09
+  kf 620/2813 t=565s extent=[31.6 50.1 46.5]m scale=1.53
+  kf 630/2813 t=574s extent=[31.9 49.9 46.5]m scale=1.43
+  kf 640/2813 t=583s extent=[31.8 49.9 46.7]m scale=1.65
+  kf 650/2813 t=592s extent=[31.2 50.2 46.9]m scale=1.83
+  kf 660/2813 t=602s extent=[30.5 50.7 46.9]m scale=2.47
+  kf 670/2813 t=611s extent=[30.7 50.9 46.9]m scale=1.24
+  kf 680/2813 t=620s extent=[30.2 52.2 46.9]m scale=2.33
+  kf 690/2813 t=630s extent=[29.9 52.  46.9]m scale=2.07
+  kf 700/2813 t=639s extent=[29.9 53.6 48. ]m scale=2.51
+  kf 710/2813 t=648s extent=[31.9 57.  50.4]m scale=2.13
+  kf 720/2813 t=657s extent=[35.7 60.8 52.8]m scale=2.33
+  kf 730/2813 t=666s extent=[37.  62.7 53.6]m scale=1.85
+  kf 740/2813 t=676s extent=[38.4 63.  54. ]m scale=0.99
+  kf 750/2813 t=685s extent=[38.  63.5 54.3]m scale=0.74
+  kf 760/2813 t=694s extent=[38.9 63.1 54.4]m scale=1.37
+  kf 770/2813 t=704s extent=[39.8 63.1 54.4]m scale=1.77
+  kf 780/2813 t=713s extent=[40.2 63.3 54.5]m scale=1.57
+  kf 790/2813 t=722s extent=[39.2 64.2 54.6]m scale=1.05
+  kf 800/2813 t=732s extent=[39.7 63.8 54.7]m scale=1.19
+  kf 810/2813 t=741s extent=[40.3 63.9 54.8]m scale=1.57
+  kf 820/2813 t=750s extent=[40.5 64.5 55.8]m scale=2.34
+  kf 830/2813 t=759s extent=[39.2 69.  57.7]m scale=2.49
+  kf 840/2813 t=769s extent=[42.6 72.4 59.3]m scale=2.46
+  kf 850/2813 t=778s extent=[46.  74.6 61. ]m scale=1.79
+  kf 860/2813 t=787s extent=[48.9 77.7 63.1]m scale=2.07
+  kf 870/2813 t=797s extent=[55.6 80.  65.6]m scale=3.17
+  kf 880/2813 t=806s extent=[58.5 82.4 68.1]m scale=2.69
+  kf 890/2813 t=815s extent=[56.  82.8 67.5]m scale=1.99
+  kf 900/2813 t=825s extent=[54.5 84.  67.9]m scale=2.38
+  kf 910/2813 t=834s extent=[55.4 83.5 68. ]m scale=1.96
+  kf 920/2813 t=843s extent=[56.  82.9 68.5]m scale=2.07
+  kf 930/2813 t=853s extent=[55.3 83.4 68.5]m scale=2.06
+  kf 940/2813 t=862s extent=[55.6 83.3 69.1]m scale=1.76
+  kf 950/2813 t=872s extent=[55.8 83.5 69.1]m scale=1.70
+  kf 960/2813 t=881s extent=[56.2 83.6 69.4]m scale=1.20
+  kf 970/2813 t=890s extent=[55.1 84.8 70.8]m scale=2.58
+  kf 980/2813 t=900s extent=[56.  85.7 73. ]m scale=3.47
+  kf 990/2813 t=909s extent=[62.  88.2 75.8]m scale=3.29
+  kf 1000/2813 t=918s extent=[62.5 93.8 78.5]m scale=2.55
+  kf 1010/2813 t=928s extent=[66.5 96.1 80.4]m scale=3.38
+  kf 1020/2813 t=937s extent=[68.7 99.7 82.1]m scale=3.16
+  kf 1030/2813 t=946s extent=[ 71.3 102.9  84.3]m scale=4.12
+  kf 1040/2813 t=956s extent=[ 72.  102.9  84.9]m scale=1.72
+  kf 1050/2813 t=965s extent=[ 73.4 102.5  85. ]m scale=0.98
+  kf 1060/2813 t=975s extent=[ 73.9 101.7  84.9]m scale=0.89
+  kf 1070/2813 t=984s extent=[ 75.1 101.1  85.1]m scale=1.45
+  kf 1080/2813 t=994s extent=[ 75.5 101.5  85. ]m scale=1.87
+  kf 1090/2813 t=1003s extent=[ 76.6 100.4  85. ]m scale=0.95
+  kf 1100/2813 t=1012s extent=[ 75.8 101.   85. ]m scale=1.16
+  kf 1110/2813 t=1022s extent=[ 76.8 100.2  85.8]m scale=1.21
+  kf 1120/2813 t=1031s extent=[ 76.3 101.2  85.9]m scale=2.14
+  kf 1130/2813 t=1041s extent=[ 77.  101.1  86.2]m scale=1.29
+  kf 1140/2813 t=1050s extent=[ 77.8 101.4  86.8]m scale=6.40
+  kf 1150/2813 t=1060s extent=[ 81.7 102.6  88.9]m scale=4.40
+  kf 1160/2813 t=1069s extent=[ 82.6 109.3  91.4]m scale=3.84
+  kf 1170/2813 t=1079s extent=[ 87.3 111.1  93.4]m scale=4.41
+  kf 1180/2813 t=1088s extent=[ 91.4 114.7  95.6]m scale=4.49
+  kf 1190/2813 t=1098s extent=[ 97.7 116.4  97.6]m scale=4.69
+  kf 1200/2813 t=1107s extent=[101.3 123.2 100.4]m scale=5.23
+  kf 1210/2813 t=1116s extent=[106.2 127.3 102.9]m scale=6.50
+  kf 1220/2813 t=1126s extent=[112.9 126.7 105.8]m scale=5.66
+  kf 1230/2813 t=1135s extent=[117.  133.1 109.6]m scale=4.45
+  kf 1240/2813 t=1145s extent=[111.3 138.1 110.7]m scale=1.79
+  kf 1250/2813 t=1154s extent=[111.5 137.9 110.1]m scale=5.87
+  kf 1260/2813 t=1164s extent=[112.2 137.1 110.4]m scale=1.30
+  kf 1270/2813 t=1173s extent=[113.8 135.8 110.7]m scale=2.92
+  kf 1280/2813 t=1183s extent=[111.8 137.9 111. ]m scale=3.45
+  kf 1290/2813 t=1192s extent=[114.4 135.8 111.2]m scale=2.30
+  kf 1300/2813 t=1202s extent=[115.2 135.3 111.2]m scale=2.48
+  kf 1310/2813 t=1211s extent=[114.1 136.  111.3]m scale=1.90
+  kf 1320/2813 t=1220s extent=[112.9 137.3 112.7]m scale=3.09
+  kf 1330/2813 t=1230s extent=[113.1 137.2 113.3]m scale=2.12
+  kf 1340/2813 t=1239s extent=[113.1 137.2 113.3]m scale=3.02
+  kf 1350/2813 t=1249s extent=[114.2 136.1 113.8]m scale=6.13
+  kf 1360/2813 t=1258s extent=[113.6 139.6 116.4]m scale=6.95
+  kf 1370/2813 t=1268s extent=[110.9 151.7 119.5]m scale=5.50
+  kf 1380/2813 t=1277s extent=[117.7 155.2 122.4]m scale=4.11
+  kf 1390/2813 t=1287s extent=[117.3 162.4 124.8]m scale=3.50
+  kf 1400/2813 t=1297s extent=[120.3 169.6 127.6]m scale=2.22
+  kf 1410/2813 t=1306s extent=[122.6 171.  128.8]m scale=2.11
+  kf 1420/2813 t=1315s extent=[127.1 170.6 132.8]m scale=3.42
+  kf 1430/2813 t=1325s extent=[125.6 175.3 136.5]m scale=2.67
+  kf 1440/2813 t=1334s extent=[125.5 177.3 137.5]m scale=2.66
+  kf 1450/2813 t=1344s extent=[127.1 178.1 138.3]m scale=3.29
+  kf 1460/2813 t=1354s extent=[129.5 179.6 141.2]m scale=4.80
+  kf 1470/2813 t=1363s extent=[126.1 187.  145.9]m scale=2.67
+  kf 1480/2813 t=1373s extent=[128.  186.4 147.1]m scale=1.81
+  kf 1490/2813 t=1383s extent=[132.7 184.  146.9]m scale=1.33
+  kf 1500/2813 t=1394s extent=[133.1 183.7 148.1]m scale=2.08
+  kf 1510/2813 t=1405s extent=[132.  184.5 149.8]m scale=2.18
+  kf 1520/2813 t=1417s extent=[131.4 184.8 149.7]m scale=1.84
+  kf 1530/2813 t=1427s extent=[130.  185.6 150.2]m scale=1.18
+  kf 1540/2813 t=1438s extent=[132.5 185.2 150.3]m scale=2.49
+  kf 1550/2813 t=1450s extent=[127.7 187.  150.2]m scale=2.76
+  kf 1560/2813 t=1462s extent=[125.9 187.7 150.8]m scale=1.67
+  kf 1570/2813 t=1472s extent=[128.2 188.  151.3]m scale=3.76
+  kf 1580/2813 t=1482s extent=[126.5 190.7 152.2]m scale=4.25
+  kf 1590/2813 t=1494s extent=[126.  195.6 154.3]m scale=2.93
+  kf 1600/2813 t=1504s extent=[127.4 197.5 155.6]m scale=5.80
+  kf 1610/2813 t=1516s extent=[124.5 200.2 156. ]m scale=6.62
+  kf 1620/2813 t=1526s extent=[127.6 201.9 158.5]m scale=5.20
+  kf 1630/2813 t=1537s extent=[131.5 201.1 161.2]m scale=6.81
+  kf 1640/2813 t=1547s extent=[125.4 203.2 162.1]m scale=3.96
+  kf 1650/2813 t=1559s extent=[125.  204.8 163.6]m scale=2.68
+  kf 1660/2813 t=1571s extent=[125.1 208.4 165.4]m scale=3.23
+  kf 1670/2813 t=1581s extent=[125.  211.1 167.2]m scale=4.45
+  kf 1680/2813 t=1592s extent=[125.1 212.5 168.3]m scale=6.51
+  kf 1690/2813 t=1604s extent=[125.9 212.3 167.9]m scale=4.72
+  kf 1700/2813 t=1614s extent=[125.7 212.4 167.9]m scale=9.79
+  kf 1710/2813 t=1625s extent=[125.8 212.3 167.9]m scale=5.19
+  kf 1720/2813 t=1637s extent=[127.1 212.4 167.9]m scale=5.05
+  kf 1730/2813 t=1648s extent=[127.1 212.3 168.1]m scale=5.46
+  kf 1740/2813 t=1659s extent=[125.4 212.3 170.1]m scale=2.32
+  kf 1750/2813 t=1671s extent=[128.8 212.3 170.9]m scale=5.95
+  kf 1760/2813 t=1684s extent=[127.2 212.3 172.5]m scale=7.28
+  kf 1770/2813 t=1694s extent=[125.  212.3 171.5]m scale=0.93
+  kf 1780/2813 t=1705s extent=[123.9 212.3 172.6]m scale=5.01
+  kf 1790/2813 t=1715s extent=[125.2 212.4 173. ]m scale=1.75
+  kf 1800/2813 t=1724s extent=[123.8 212.3 173.3]m scale=1.52
+  kf 1810/2813 t=1734s extent=[122.8 212.2 173.9]m scale=1.05
+  kf 1820/2813 t=1744s extent=[124.2 212.3 173.9]m scale=1.04
+  kf 1830/2813 t=1753s extent=[125.1 212.3 174. ]m scale=2.59
+  kf 1840/2813 t=1763s extent=[125.8 212.4 174.6]m scale=1.73
+  kf 1850/2813 t=1773s extent=[124.6 212.3 175.2]m scale=1.48
+  kf 1860/2813 t=1782s extent=[126.  212.4 174.9]m scale=2.13
+  kf 1870/2813 t=1792s extent=[127.8 212.4 175.4]m scale=7.55
+  kf 1880/2813 t=1802s extent=[123.5 212.3 181.5]m scale=13.48
+  kf 1890/2813 t=1811s extent=[121.  212.  185.9]m scale=4.33
+  kf 1900/2813 t=1821s extent=[120.4 212.  188. ]m scale=6.49
+  kf 1910/2813 t=1831s extent=[119.5 211.9 188.7]m scale=5.50
+  kf 1920/2813 t=1841s extent=[120.4 212.  189.1]m scale=2.78
+  kf 1930/2813 t=1850s extent=[120.7 212.  189.3]m scale=4.10
+  kf 1940/2813 t=1860s extent=[123.  212.2 189.2]m scale=3.55
+  kf 1950/2813 t=1870s extent=[123.4 212.3 189.3]m scale=1.60
+  kf 1960/2813 t=1880s extent=[122.1 212.2 189.3]m scale=2.23
+  kf 1970/2813 t=1890s extent=[122.8 212.2 189.7]m scale=2.42
+  kf 1980/2813 t=1901s extent=[122.1 212.2 189.5]m scale=2.21
+  kf 1990/2813 t=1912s extent=[120.9 212.1 189.8]m scale=6.02
+  kf 2000/2813 t=1922s extent=[122.4 212.2 191.8]m scale=8.41
+  kf 2010/2813 t=1933s extent=[123.  212.2 193.2]m scale=6.67
+  kf 2020/2813 t=1944s extent=[123.5 212.3 194.9]m scale=5.96
+  kf 2030/2813 t=1955s extent=[123.6 212.3 197.1]m scale=4.44
+  kf 2040/2813 t=1967s extent=[125.  212.4 198.7]m scale=8.42
+  kf 2050/2813 t=1978s extent=[124.  212.3 199.9]m scale=9.88
+  kf 2060/2813 t=1990s extent=[127.3 212.4 201.6]m scale=10.24
+  kf 2070/2813 t=2000s extent=[125.5 212.4 203.9]m scale=7.02
+  kf 2080/2813 t=2012s extent=[125.5 212.4 204. ]m scale=2.53
+  kf 2090/2813 t=2022s extent=[131.3 212.3 206. ]m scale=9.18
+  kf 2100/2813 t=2034s extent=[126.7 212.4 208.3]m scale=4.93
+  kf 2110/2813 t=2045s extent=[128.3 212.4 209.4]m scale=9.56
+  kf 2120/2813 t=2055s extent=[127.3 212.4 211.8]m scale=6.18
+  kf 2130/2813 t=2067s extent=[128.  212.4 213.3]m scale=3.36
+  kf 2140/2813 t=2078s extent=[129.4 212.4 215.5]m scale=11.03
+  kf 2150/2813 t=2089s extent=[128.7 212.4 217.7]m scale=6.01
+  kf 2160/2813 t=2101s extent=[129.1 212.4 216.8]m scale=2.39
+  kf 2170/2813 t=2112s extent=[127.6 212.4 217.9]m scale=5.02
+  kf 2180/2813 t=2124s extent=[128.4 212.4 217.8]m scale=1.86
+  kf 2190/2813 t=2135s extent=[129.7 212.4 218.1]m scale=1.45
+  kf 2200/2813 t=2146s extent=[129.1 212.4 218.7]m scale=2.61
+  kf 2210/2813 t=2157s extent=[129.3 212.4 219.8]m scale=2.28
+  kf 2220/2813 t=2168s extent=[129.4 212.4 219.6]m scale=2.08
+  kf 2230/2813 t=2179s extent=[129.4 212.4 219.9]m scale=2.71
+  kf 2240/2813 t=2190s extent=[130.7 212.3 220.8]m scale=4.23
+  kf 2250/2813 t=2201s extent=[131.1 212.3 223.3]m scale=5.26
+  kf 2260/2813 t=2212s extent=[131.4 212.2 225.3]m scale=5.11
+  kf 2270/2813 t=2222s extent=[131.1 212.3 227.7]m scale=4.97
+  kf 2280/2813 t=2232s extent=[132.  212.2 231.3]m scale=7.21
+  kf 2290/2813 t=2242s extent=[131.1 212.3 234.8]m scale=5.31
+  kf 2300/2813 t=2252s extent=[131.5 212.3 237.7]m scale=5.86
+  kf 2310/2813 t=2261s extent=[130.7 212.3 240.5]m scale=3.14
+  kf 2320/2813 t=2271s extent=[133.1 212.1 243.4]m scale=5.04
+  kf 2330/2813 t=2281s extent=[131.4 212.3 248.2]m scale=4.52
+  kf 2340/2813 t=2291s extent=[131.5 212.3 250.4]m scale=3.50
+  kf 2350/2813 t=2301s extent=[132.9 212.1 255.3]m scale=4.55
+  kf 2360/2813 t=2311s extent=[132.5 212.2 260.8]m scale=4.58
+  kf 2370/2813 t=2321s extent=[132.6 212.2 266.3]m scale=4.04
+  kf 2380/2813 t=2331s extent=[133.  212.1 268.9]m scale=3.82
+  kf 2390/2813 t=2341s extent=[132.3 212.2 273.5]m scale=3.70
+  kf 2400/2813 t=2351s extent=[132.8 212.2 275.9]m scale=2.98
+  kf 2410/2813 t=2362s extent=[133.6 212.1 277.9]m scale=4.24
+  kf 2420/2813 t=2372s extent=[134.7 212.  279.1]m scale=4.12
+  kf 2430/2813 t=2384s extent=[133.5 212.1 283.5]m scale=2.73
+  kf 2440/2813 t=2395s extent=[134.4 212.  286.2]m scale=3.41
+  kf 2450/2813 t=2406s extent=[133.1 212.1 289. ]m scale=2.22
+  kf 2460/2813 t=2417s extent=[135.2 211.9 291.6]m scale=4.15
+  kf 2470/2813 t=2428s extent=[135.5 212.  294.8]m scale=4.31
+  kf 2480/2813 t=2440s extent=[140.2 212.  297. ]m scale=4.01
+  kf 2490/2813 t=2451s extent=[144.6 212.1 299.4]m scale=4.67
+  kf 2500/2813 t=2463s extent=[137.3 211.6 297.7]m scale=1.88
+  kf 2510/2813 t=2473s extent=[137.4 211.6 297.4]m scale=1.37
+  kf 2520/2813 t=2484s extent=[138.2 211.4 297.4]m scale=1.36
+  kf 2530/2813 t=2497s extent=[137.8 211.5 297.3]m scale=1.86
+  kf 2540/2813 t=2507s extent=[137.7 211.5 297.3]m scale=1.55
+  kf 2550/2813 t=2519s extent=[138.1 211.4 297.6]m scale=1.53
+  kf 2560/2813 t=2530s extent=[138.7 211.3 297.4]m scale=1.86
+  kf 2570/2813 t=2541s extent=[139.5 211.1 297.3]m scale=1.86
+  kf 2580/2813 t=2553s extent=[138.5 211.3 297.3]m scale=2.20
+  kf 2590/2813 t=2564s extent=[137.7 211.5 299.4]m scale=3.03
+  kf 2600/2813 t=2576s extent=[141.2 211.5 302. ]m scale=5.78
+  kf 2610/2813 t=2587s extent=[146.6 211.4 304.3]m scale=4.55
+  kf 2620/2813 t=2598s extent=[154.  211.5 306.7]m scale=5.24
+  kf 2630/2813 t=2610s extent=[160.1 211.4 309.6]m scale=4.72
+  kf 2640/2813 t=2621s extent=[167.8 211.4 311.8]m scale=6.58
+  kf 2650/2813 t=2632s extent=[177.  211.5 314.2]m scale=5.59
+  kf 2660/2813 t=2643s extent=[183.4 211.6 316. ]m scale=3.92
+  kf 2670/2813 t=2655s extent=[186.4 211.5 317.8]m scale=4.60
+  kf 2680/2813 t=2666s extent=[188.6 213.2 319.3]m scale=5.26
+  kf 2690/2813 t=2678s extent=[194.  215.2 321.2]m scale=5.29
+  kf 2700/2813 t=2689s extent=[197.7 218.5 322.7]m scale=6.57
+  kf 2710/2813 t=2700s extent=[194.5 223.8 323.4]m scale=1.97
+  kf 2720/2813 t=2712s extent=[193.5 225.  324.2]m scale=4.56
+  kf 2730/2813 t=2723s extent=[206.2 211.9 324.3]m scale=1.69

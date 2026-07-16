@@ -1,0 +1,20 @@
+##### rerun R_05_medium #####
+R_05_medium anchored: 2 anchors; reloc: [anchor] georef locked: dyaw=-8.9deg |dt|=32.3m
+##### rerun R_04_medium #####
+R_04_medium anchored: 0 anchors; reloc: [anchor] georef locked: dyaw=-35.0deg |dt|=40.8m
+##### rerun R_01_easy #####
+R_01_easy anchored: 0 anchors; reloc: [anchor] georef locked: dyaw=+30.7deg |dt|=40.9m
+##### rerun R_02_easy #####
+R_02_easy georef: [0m[gps_georef] INSUFFICIENT_GPS: 0 usable fixes (indoor sequence?)
+##### rerun R_03_easy #####
+R_03_easy georef: [0m[gps_georef] INSUFFICIENT_GPS: 0 usable fixes (indoor sequence?)
+RERUN15_DONE
+seq          variant   ate_sim3   ate_se3
+R_01_easy    odo       2.968841   3.004323
+R_01_easy    anchored  2.968841   3.004323
+R_02_easy    odo       3.063090   10.894520
+R_03_easy    odo       4.638924   8.703274
+R_04_medium  odo       15.336482  15.417995
+R_04_medium  anchored  15.336482  15.417995
+R_05_medium  odo       12.847909  12.996404
+R_05_medium  anchored  7.735022   7.751848

@@ -1,0 +1,224 @@
+gravity init: window t=0.50s std=1.232 |g|=9.789
+T_imu<-cam0 loaded; rot angle 104.6 deg
+Using cache found in /home/hari/.cache/torch/hub/facebookresearch_dinov2_main
+Loading pretrained dinov2_vitg14 from torch hub
+[anchor] tile 2683-1247: 1,483,978 corridor pts
+[anchor] map cloud ready: 1,380,189 pts @ 0.2m
+LiDAR map anchoring: ON
+  kf 10/1836 t=7s extent=[1.6 0.6 0.4]m scale=2.10
+  kf 20/1836 t=16s extent=[2.1 1.7 0.7]m scale=0.92
+  kf 30/1836 t=25s extent=[2.2 2.  0.9]m scale=1.18
+  kf 40/1836 t=35s extent=[2.2 2.2 0.9]m scale=1.51
+[anchor] ground z-shift locked: 420.83m
+    [ANCHOR] kf50: fit=0.53 rmse=0.41 |corr|=5.54m/22.1deg (total 1)
+  kf 50/1836 t=45s extent=[2.2 2.7 0.8]m scale=1.55
+  kf 60/1836 t=54s extent=[2.2 2.7 0.9]m scale=1.27
+  kf 70/1836 t=63s extent=[2.7 2.7 1.3]m scale=4.68
+  kf 80/1836 t=73s extent=[11.5  4.6  2. ]m scale=5.23
+  kf 90/1836 t=82s extent=[18.3 11.9  2.4]m scale=4.58
+    [anchor-skip] kf100: {'fitness': 0.2210411979207076, 'rmse': 0.4786087404825846, 'corr_t': 14.690579176252527, 'corr_r': 34.45334684924175, 'reason': 'rejected'}
+  kf 100/1836 t=92s extent=[24.1 17.2  2.6]m scale=4.46
+  kf 110/1836 t=101s extent=[31.3 27.6  2.6]m scale=6.36
+  kf 120/1836 t=111s extent=[39.2 37.5  2.7]m scale=6.97
+    [anchor-skip] kf125: {'fitness': 0.2397315167301142, 'rmse': 0.5044627102924645, 'corr_t': 6.708751662722232, 'corr_r': 19.628580390626983, 'reason': 'rejected'}
+  kf 130/1836 t=121s extent=[46.5 45.5  2.7]m scale=7.72
+  kf 140/1836 t=130s extent=[49.5 44.8  2.9]m scale=2.23
+    [anchor-skip] kf150: {'fitness': 0.53999685682854, 'rmse': 0.4663943232294625, 'corr_t': 18.298784691163174, 'corr_r': 48.99350501486924, 'reason': 'rejected'}
+  kf 150/1836 t=141s extent=[49.4 45.7  3. ]m scale=1.74
+  kf 160/1836 t=150s extent=[49.6 45.5  3. ]m scale=3.17
+  kf 170/1836 t=159s extent=[50.4 44.9  3.2]m scale=2.03
+    [ANCHOR] kf175: fit=0.55 rmse=0.41 |corr|=15.09m/29.7deg (total 2)
+  kf 180/1836 t=170s extent=[37.4 54.3  4.4]m scale=2.00
+  kf 190/1836 t=179s extent=[36.9 54.9  4.7]m scale=8.36
+    [anchor-skip] kf200: {'fitness': 0.29388283044535135, 'rmse': 0.43583286294455725, 'corr_t': 20.07775555118019, 'corr_r': 17.832930879053166, 'reason': 'rejected'}
+  kf 200/1836 t=189s extent=[43.8 58.5  5. ]m scale=8.43
+  kf 210/1836 t=199s extent=[55.  63.2  4.8]m scale=7.09
+  kf 220/1836 t=208s extent=[66.  62.7  4.8]m scale=5.34
+    [anchor-skip] kf225: {'fitness': 0.268232029736663, 'rmse': 0.528836736993858, 'corr_t': 5.322517090218495, 'corr_r': 29.21004473127727, 'reason': 'rejected'}
+  kf 230/1836 t=218s extent=[73.5 63.2  4.8]m scale=4.61
+  kf 240/1836 t=228s extent=[74.5 62.   4.7]m scale=1.89
+    [anchor-skip] kf250: {'fitness': 0.6315928968990193, 'rmse': 0.45311683002627257, 'corr_t': 4.67239072434186, 'corr_r': 17.927862875725936, 'reason': 'rejected'}
+  kf 250/1836 t=238s extent=[75.  61.3  4.7]m scale=1.35
+  kf 260/1836 t=247s extent=[76.1 60.3  4.7]m scale=2.23
+  kf 290/1836 t=275s extent=[85.9 58.6  4.7]m scale=4.88
+    [anchor-skip] kf300: {'fitness': 0.37822637340564425, 'rmse': 0.4620803206559992, 'corr_t': 14.90803398526053, 'corr_r': 116.61070850828233, 'reason': 'rejected'}
+  kf 300/1836 t=285s extent=[94.3 58.4  4.7]m scale=4.66
+  kf 310/1836 t=294s extent=[101.6  57.8   4.7]m scale=3.36
+  kf 320/1836 t=304s extent=[109.1  58.1   4.7]m scale=3.87
+    [anchor-skip] kf325: {'fitness': 0.31097640181857544, 'rmse': 0.4884502301663712, 'corr_t': 17.38066746691114, 'corr_r': 57.818253038738064, 'reason': 'rejected'}
+  kf 330/1836 t=314s extent=[116.5  57.9   4.8]m scale=4.85
+  kf 340/1836 t=324s extent=[121.9  57.6   4.7]m scale=2.60
+    [anchor-skip] kf350: {'fitness': 0.1908486926703815, 'rmse': 0.48368969292557673, 'corr_t': 17.693851257652028, 'corr_r': 86.9073072713958, 'reason': 'rejected'}
+  kf 350/1836 t=334s extent=[127.3  57.2   4.7]m scale=2.49
+  kf 390/1836 t=371s extent=[128.9  57.4   4.7]m scale=1.90
+  kf 410/1836 t=390s extent=[128.5  57.1   4.7]m scale=2.46
+  kf 420/1836 t=399s extent=[128.5  56.9   4.7]m scale=1.35
+    [anchor-skip] kf425: {'fitness': 0.20112140419307656, 'rmse': 0.5503566221539554, 'corr_t': 5.924627180524443, 'corr_r': 94.0310897015654, 'reason': 'rejected'}
+  kf 430/1836 t=410s extent=[130.5  57.2   4.7]m scale=3.55
+  kf 440/1836 t=419s extent=[138.9  57.3   4.7]m scale=6.06
+    [anchor-skip] kf450: {'fitness': 0.27054124890793363, 'rmse': 0.5004786271249454, 'corr_t': 13.135417217090627, 'corr_r': 115.4982268808224, 'reason': 'rejected'}
+  kf 450/1836 t=430s extent=[138.8  57.1   4.7]m scale=5.59
+  kf 460/1836 t=439s extent=[139.2  57.6   4.7]m scale=3.99
+  kf 470/1836 t=448s extent=[144.4  57.8   4.6]m scale=3.29
+    [anchor-skip] kf475: {'fitness': 0.36130256717610626, 'rmse': 0.49166568186546056, 'corr_t': 12.62049190163674, 'corr_r': 137.87638476369366, 'reason': 'rejected'}
+  kf 490/1836 t=468s extent=[155.   70.    4.6]m scale=3.49
+    [anchor-skip] kf500: {'fitness': 0.3649211356466877, 'rmse': 0.5492668518308634, 'corr_t': 3.369064119278586, 'corr_r': 32.306689050650995, 'reason': 'rejected'}
+  kf 500/1836 t=479s extent=[156.1  68.3   4.6]m scale=2.09
+  kf 510/1836 t=488s extent=[155.9  68.4   4.6]m scale=1.20
+  kf 520/1836 t=497s extent=[158.3  67.    4.6]m scale=2.54
+    [anchor-skip] kf525: {'fitness': 0.3196309963099631, 'rmse': 0.5479142713717954, 'corr_t': 3.8580868241860378, 'corr_r': 7.839191486557381, 'reason': 'rejected'}
+  kf 530/1836 t=508s extent=[155.4  70.6   4.6]m scale=3.92
+  kf 540/1836 t=517s extent=[158.6  71.2   4.6]m scale=4.74
+  kf 560/1836 t=536s extent=[173.9  71.1   4.6]m scale=12.70
+  kf 570/1836 t=545s extent=[180.2  71.9   4.6]m scale=7.37
+    [anchor-skip] kf575: {'fitness': 0.25676575298850907, 'rmse': 0.5058247195879306, 'corr_t': 20.105142852561688, 'corr_r': 93.60312176710389, 'reason': 'rejected'}
+  kf 580/1836 t=556s extent=[192.2  70.5   4.6]m scale=8.32
+  kf 590/1836 t=565s extent=[198.5  71.1   5.2]m scale=4.18
+    [anchor-skip] kf600: {'fitness': 0.6016828067947293, 'rmse': 0.42623585203405634, 'corr_t': 6.930411078641002, 'corr_r': 86.24933118051221, 'reason': 'rejected'}
+  kf 600/1836 t=576s extent=[199.4  71.1   5. ]m scale=2.89
+  kf 610/1836 t=585s extent=[199.   71.5   5.3]m scale=2.48
+  kf 620/1836 t=595s extent=[199.6  70.6   5.4]m scale=3.40
+    [anchor-skip] kf625: {'fitness': 0.2523861407714099, 'rmse': 0.49689822048331145, 'corr_t': 14.656782901241247, 'corr_r': 24.976274424971553, 'reason': 'rejected'}
+  kf 630/1836 t=605s extent=[200.1  69.8   5.4]m scale=2.19
+  kf 660/1836 t=634s extent=[200.7  69.5   5.8]m scale=4.49
+  kf 670/1836 t=644s extent=[200.4  69.9   6.1]m scale=6.58
+    [anchor-skip] kf675: {'fitness': 0.16188614280295294, 'rmse': 0.5267630545569622, 'corr_t': 14.864257633342184, 'corr_r': 12.305448836713598, 'reason': 'rejected'}
+  kf 680/1836 t=654s extent=[200.6  75.6   6.1]m scale=4.43
+  kf 690/1836 t=664s extent=[199.9  84.4   6.5]m scale=2.75
+    [anchor-skip] kf700: {'fitness': 0.2993587580155248, 'rmse': 0.5420626876566198, 'corr_t': 31.36729911059652, 'corr_r': 159.56189260473786, 'reason': 'rejected'}
+  kf 700/1836 t=674s extent=[200.1  90.7   6.5]m scale=3.17
+  kf 710/1836 t=684s extent=[200.  100.7   6.8]m scale=4.88
+    [anchor-skip] kf725: {'fitness': 0.20021422833169686, 'rmse': 0.5532407768539214, 'corr_t': 15.66807826224377, 'corr_r': 162.26643114880758, 'reason': 'rejected'}
+  kf 730/1836 t=704s extent=[198.6 116.5   7.7]m scale=2.02
+  kf 740/1836 t=713s extent=[197.7 123.3   7.7]m scale=4.85
+    [anchor-skip] kf750: {'fitness': 0.26686077604135716, 'rmse': 0.51230817727802, 'corr_t': 15.28281348901251, 'corr_r': 88.94824553842389, 'reason': 'rejected'}
+  kf 750/1836 t=724s extent=[197.8 134.5   8.6]m scale=7.52
+    [anchor-skip] kf800: {'fitness': 0.5790352504638219, 'rmse': 0.3961863847663292, 'corr_t': 27.72121200953678, 'corr_r': 67.15760998764887, 'reason': 'rejected'}
+  kf 800/1836 t=772s extent=[199.  175.1   9.6]m scale=2.31
+  kf 810/1836 t=781s extent=[198.9 174.7   9.6]m scale=2.23
+  kf 820/1836 t=791s extent=[198.3 175.9   9.6]m scale=3.84
+    [anchor-skip] kf850: {'fitness': 0.17877892366765172, 'rmse': 0.49036640399924364, 'corr_t': 12.6899443864025, 'corr_r': 49.334013131357615, 'reason': 'rejected'}
+  kf 850/1836 t=821s extent=[197.2 176.9   9.6]m scale=8.79
+  kf 860/1836 t=830s extent=[198.  176.6  10.4]m scale=8.77
+  kf 870/1836 t=839s extent=[196.5 176.9  11.6]m scale=8.27
+  kf 880/1836 t=849s extent=[197.  176.8  12.5]m scale=7.88
+  kf 910/1836 t=877s extent=[205.9 195.7  14.7]m scale=8.96
+  kf 920/1836 t=886s extent=[213.5 198.7  13.3]m scale=9.11
+    [anchor-skip] kf925: {'fitness': 0.0, 'rmse': 0.0, 'corr_t': 141.74144227877295, 'corr_r': 89.0688735439169, 'reason': 'rejected'}
+  kf 930/1836 t=897s extent=[222.3 204.4  13.5]m scale=9.26
+  kf 940/1836 t=906s extent=[234.6 206.7  13.7]m scale=8.50
+    [anchor-skip] kf950: {'fitness': 0.0, 'rmse': 0.0, 'corr_t': 0.0, 'corr_r': 0.0, 'reason': 'rejected'}
+  kf 950/1836 t=917s extent=[234.8 213.5  14.1]m scale=12.72
+  kf 960/1836 t=926s extent=[248.6 216.9  13.9]m scale=8.91
+  kf 970/1836 t=936s extent=[258.1 220.6  14. ]m scale=7.46
+  kf 980/1836 t=945s extent=[256.2 227.5  13.9]m scale=7.92
+    [anchor-skip] kf1000: {'fitness': 0.43643122676579926, 'rmse': 0.44280195125386856, 'corr_t': 16.971241989644362, 'corr_r': 21.655928742987626, 'reason': 'rejected'}
+  kf 1000/1836 t=966s extent=[260.9 244.3  13.9]m scale=4.46
+  kf 1010/1836 t=975s extent=[263.9 252.5  14.1]m scale=4.36
+  kf 1020/1836 t=985s extent=[263.6 259.9  14. ]m scale=3.42
+    [anchor-skip] kf1025: {'fitness': 0.0, 'rmse': 0.0, 'corr_t': 0.0, 'corr_r': 0.0, 'reason': 'rejected'}
+  kf 1030/1836 t=995s extent=[262.8 266.8  14. ]m scale=3.41
+  kf 1040/1836 t=1005s extent=[260.3 270.5  14. ]m scale=4.87
+    [anchor-skip] kf1050: {'fitness': 0.2141826923076923, 'rmse': 0.4445194667336593, 'corr_t': 28.49647506245167, 'corr_r': 80.13869445928162, 'reason': 'rejected'}
+  kf 1050/1836 t=1015s extent=[263.5 269.8  14. ]m scale=2.28
+  kf 1070/1836 t=1035s extent=[258.3 273.3  14. ]m scale=2.61
+    [anchor-skip] kf1075: {'fitness': 0.5202883075280299, 'rmse': 0.4988156663793015, 'corr_t': 34.469991834290155, 'corr_r': 60.824101395925744, 'reason': 'rejected'}
+  kf 1080/1836 t=1045s extent=[262.2 271.1  14. ]m scale=3.09
+  kf 1090/1836 t=1055s extent=[258.5 273.3  14. ]m scale=3.91
+    [anchor-skip] kf1100: {'fitness': 0.17324165258434823, 'rmse': 0.5494596832675498, 'corr_t': 17.626816317500165, 'corr_r': 53.617227992632316, 'reason': 'rejected'}
+  kf 1100/1836 t=1066s extent=[257.8 273.7  14. ]m scale=4.05
+  kf 1110/1836 t=1075s extent=[258.2 278.   14. ]m scale=2.96
+  kf 1120/1836 t=1085s extent=[259.1 284.7  14. ]m scale=4.55
+    [anchor-skip] kf1125: {'fitness': 0.25157125144298603, 'rmse': 0.49314421760127963, 'corr_t': 19.628473006777455, 'corr_r': 60.302736706563714, 'reason': 'rejected'}
+  kf 1140/1836 t=1105s extent=[258.  298.8  14. ]m scale=3.24
+    [anchor-skip] kf1150: {'fitness': 0.2620941732960654, 'rmse': 0.5119512425520906, 'corr_t': 26.420291939342107, 'corr_r': 65.15324225276396, 'reason': 'rejected'}
+  kf 1150/1836 t=1116s extent=[255.9 305.8  14. ]m scale=2.61
+  kf 1170/1836 t=1135s extent=[261.6 304.6  14. ]m scale=4.25
+    [anchor-skip] kf1175: {'fitness': 0.4639948465467262, 'rmse': 0.4652332457771051, 'corr_t': 13.96588544920218, 'corr_r': 47.55517173594356, 'reason': 'rejected'}
+  kf 1180/1836 t=1146s extent=[251.  308.8  14. ]m scale=3.27
+  kf 1190/1836 t=1156s extent=[249.6 309.3  14. ]m scale=1.62
+    [anchor-skip] kf1200: {'fitness': 0.3062205351129615, 'rmse': 0.43925410006626164, 'corr_t': 17.178175978485807, 'corr_r': 69.56337831241979, 'reason': 'rejected'}
+  kf 1200/1836 t=1167s extent=[255.8 310.3  14.6]m scale=5.37
+  kf 1210/1836 t=1177s extent=[256.9 312.9  15.1]m scale=3.93
+  kf 1220/1836 t=1186s extent=[256.4 316.6  15.7]m scale=5.24
+    [anchor-skip] kf1225: {'fitness': 0.31061798858492423, 'rmse': 0.449734851283954, 'corr_t': 43.16824754326087, 'corr_r': 151.7118698058638, 'reason': 'rejected'}
+  kf 1240/1836 t=1207s extent=[254.1 323.9  17. ]m scale=4.97
+    [anchor-skip] kf1250: {'fitness': 0.3817562170509612, 'rmse': 0.4394733068345205, 'corr_t': 18.243498831876767, 'corr_r': 146.34205020467772, 'reason': 'rejected'}
+  kf 1250/1836 t=1218s extent=[259.2 326.4  16.9]m scale=4.95
+  kf 1260/1836 t=1227s extent=[259.2 336.4  17.3]m scale=7.96
+  kf 1270/1836 t=1237s extent=[269.4 334.6  17.4]m scale=2.25
+    [ANCHOR] kf1275: fit=0.50 rmse=0.39 |corr|=13.08m/42.9deg (total 3)
+  kf 1280/1836 t=1248s extent=[268.1 344.4  11.4]m scale=2.36
+  kf 1290/1836 t=1257s extent=[268.1 344.4  11.3]m scale=1.31
+    [anchor-skip] kf1300: {'fitness': 0.7063814423684448, 'rmse': 0.4637345043532978, 'corr_t': 20.10492253660488, 'corr_r': 133.77580669120502, 'reason': 'rejected'}
+  kf 1300/1836 t=1268s extent=[268.2 345.4  11.4]m scale=2.81
+  kf 1310/1836 t=1278s extent=[268.2 345.7  11.4]m scale=3.61
+  kf 1320/1836 t=1287s extent=[268.2 348.3  11.5]m scale=6.38
+    [anchor-skip] kf1325: {'fitness': 0.17105466536143027, 'rmse': 0.4474173083959024, 'corr_t': 14.719722671447604, 'corr_r': 133.3994206629198, 'reason': 'rejected'}
+  kf 1330/1836 t=1298s extent=[268.1 355.7  12.2]m scale=3.98
+  kf 1340/1836 t=1308s extent=[268.1 363.4  12.8]m scale=4.69
+    [anchor-skip] kf1350: {'fitness': 0.579149217544633, 'rmse': 0.4360109100377817, 'corr_t': 11.835337173436313, 'corr_r': 123.2933915584128, 'reason': 'rejected'}
+  kf 1350/1836 t=1319s extent=[268.1 371.3  13.3]m scale=5.38
+  kf 1360/1836 t=1328s extent=[268.2 377.   13.6]m scale=4.25
+  kf 1370/1836 t=1338s extent=[268.1 378.4  13.5]m scale=1.88
+    [anchor-skip] kf1375: {'fitness': 0.0, 'rmse': 0.0, 'corr_t': 121.74696746938601, 'corr_r': 155.39963457185488, 'reason': 'rejected'}
+  kf 1380/1836 t=1349s extent=[268.2 378.5  13.6]m scale=1.49
+  kf 1390/1836 t=1358s extent=[268.1 378.4  13.5]m scale=1.59
+    [anchor-skip] kf1400: {'fitness': 0.5076376554174068, 'rmse': 0.46347506822101364, 'corr_t': 27.00305698362321, 'corr_r': 139.4676766825203, 'reason': 'rejected'}
+  kf 1400/1836 t=1369s extent=[268.2 378.3  13.7]m scale=1.57
+  kf 1410/1836 t=1379s extent=[268.2 378.3  13.7]m scale=4.39
+    [anchor-skip] kf1425: {'fitness': 0.5033226487373935, 'rmse': 0.4250117957319246, 'corr_t': 41.97797900694015, 'corr_r': 139.72388307017158, 'reason': 'rejected'}
+  kf 1430/1836 t=1399s extent=[268.1 385.2  13.9]m scale=3.08
+  kf 1440/1836 t=1409s extent=[268.1 392.2  13.8]m scale=4.27
+    [anchor-skip] kf1450: {'fitness': 0.19804862271575657, 'rmse': 0.5025652866590828, 'corr_t': 5.5644135683036255, 'corr_r': 81.73853086628199, 'reason': 'rejected'}
+  kf 1450/1836 t=1420s extent=[268.1 399.5  14.5]m scale=3.90
+  kf 1460/1836 t=1430s extent=[268.1 407.6  14.8]m scale=5.47
+  kf 1470/1836 t=1439s extent=[268.1 416.3  15. ]m scale=4.41
+    [anchor-skip] kf1475: {'fitness': 0.27833815334697043, 'rmse': 0.4831885767560638, 'corr_t': 9.819553571130623, 'corr_r': 115.49785668740189, 'reason': 'rejected'}
+  kf 1480/1836 t=1450s extent=[268.1 421.8  15.1]m scale=3.69
+  kf 1490/1836 t=1460s extent=[268.1 426.   15. ]m scale=2.56
+    [anchor-skip] kf1500: {'fitness': 0.6951882423998389, 'rmse': 0.45444214207277683, 'corr_t': 7.3714739471574475, 'corr_r': 97.41943478061943, 'reason': 'rejected'}
+  kf 1500/1836 t=1471s extent=[268.1 429.3  15. ]m scale=2.61
+  kf 1510/1836 t=1480s extent=[268.1 432.1  15.5]m scale=2.75
+  kf 1520/1836 t=1490s extent=[268.1 433.4  17.5]m scale=2.52
+    [anchor-skip] kf1525: {'fitness': 0.5549605411499436, 'rmse': 0.4912225101364619, 'corr_t': 9.799026375957657, 'corr_r': 51.99803307301428, 'reason': 'rejected'}
+  kf 1530/1836 t=1501s extent=[268.1 435.5  18.5]m scale=2.66
+  kf 1540/1836 t=1511s extent=[268.1 435.4  18.8]m scale=3.48
+    [anchor-skip] kf1550: {'fitness': 0.9516728624535316, 'rmse': 0.4062554060218165, 'corr_t': 8.98066256792336, 'corr_r': 103.34070371104868, 'reason': 'rejected'}
+  kf 1550/1836 t=1522s extent=[268.1 435.3  18.6]m scale=0.82
+  kf 1560/1836 t=1532s extent=[268.1 435.4  18.6]m scale=1.09
+  kf 1570/1836 t=1541s extent=[268.1 435.4  18.6]m scale=1.44
+    [anchor-skip] kf1575: {'fitness': 0.781201044386423, 'rmse': 0.4190877101960161, 'corr_t': 16.93256229783862, 'corr_r': 165.505007374915, 'reason': 'rejected'}
+  kf 1580/1836 t=1552s extent=[268.2 435.4  18.6]m scale=1.59
+  kf 1590/1836 t=1562s extent=[268.1 435.4  18.5]m scale=1.88
+    [anchor-skip] kf1600: {'fitness': 0.4726917255297679, 'rmse': 0.454579040745475, 'corr_t': 2.9983884271710655, 'corr_r': 139.57057121344187, 'reason': 'rejected'}
+  kf 1600/1836 t=1573s extent=[268.2 435.4  18.6]m scale=4.14
+  kf 1610/1836 t=1583s extent=[268.1 436.3  21.8]m scale=2.58
+  kf 1620/1836 t=1592s extent=[268.1 437.8  24.2]m scale=2.39
+    [anchor-skip] kf1625: {'fitness': 0.8548494983277592, 'rmse': 0.41164185752269244, 'corr_t': 21.0644341312702, 'corr_r': 106.53456615220257, 'reason': 'rejected'}
+  kf 1630/1836 t=1603s extent=[268.1 439.6  25.6]m scale=3.18
+  kf 1640/1836 t=1613s extent=[268.2 448.8  25.3]m scale=5.61
+    [anchor-skip] kf1650: {'fitness': 0.3727157950694398, 'rmse': 0.49116943987198447, 'corr_t': 3.362100898240714, 'corr_r': 23.211596923732916, 'reason': 'rejected'}
+  kf 1650/1836 t=1623s extent=[268.2 455.8  25.7]m scale=3.67
+  kf 1660/1836 t=1633s extent=[268.1 459.4  25.7]m scale=4.75
+  kf 1670/1836 t=1643s extent=[268.1 459.9  25.7]m scale=1.93
+    [anchor-skip] kf1675: {'fitness': 0.33879297624317545, 'rmse': 0.4208029354146071, 'corr_t': 11.523597853457066, 'corr_r': 72.88038231454152, 'reason': 'rejected'}
+  kf 1680/1836 t=1653s extent=[268.1 460.5  25.7]m scale=1.27
+  kf 1690/1836 t=1663s extent=[268.1 460.5  25.8]m scale=2.04
+    [anchor-skip] kf1700: {'fitness': 0.31121042830540036, 'rmse': 0.48568448027290295, 'corr_t': 16.299364274166017, 'corr_r': 86.9441544282741, 'reason': 'rejected'}
+  kf 1700/1836 t=1674s extent=[268.1 460.4  25.8]m scale=3.44
+  kf 1720/1836 t=1694s extent=[270.1 468.7  26.8]m scale=6.86
+    [anchor-skip] kf1725: {'fitness': 0.10918320642449965, 'rmse': 0.5179009279823054, 'corr_t': 21.45546447183177, 'corr_r': 103.23746643293268, 'reason': 'rejected'}
+  kf 1730/1836 t=1705s extent=[273.8 476.4  27. ]m scale=9.43
+  kf 1740/1836 t=1715s extent=[275.8 480.2  27.3]m scale=6.03
+  kf 1760/1836 t=1734s extent=[275.9 481.8  27.3]m scale=2.99
+    [anchor-skip] kf1775: {'fitness': 0.3290964354794142, 'rmse': 0.4827779860109556, 'corr_t': 11.42154510439078, 'corr_r': 35.21412932429031, 'reason': 'rejected'}
+  kf 1780/1836 t=1756s extent=[274.1 482.9  27.4]m scale=4.02
+  kf 1790/1836 t=1765s extent=[273.1 485.6  27.5]m scale=5.74
+    [anchor-skip] kf1800: {'fitness': 0.1305638602579917, 'rmse': 0.5270758056886026, 'corr_t': 23.79088267229524, 'corr_r': 109.74165047252797, 'reason': 'rejected'}
+  kf 1800/1836 t=1776s extent=[272.9 485.   28.4]m scale=7.45
+  kf 1810/1836 t=1786s extent=[273.3 484.5  28.2]m scale=5.65
+  kf 1820/1836 t=1796s extent=[272.7 484.7  28.2]m scale=5.40
+    [anchor-skip] kf1825: {'fitness': 0.2696784333715645, 'rmse': 0.476543655919488, 'corr_t': 18.75595117628931, 'corr_r': 94.63274515756515, 'reason': 'rejected'}
+SLAM_DONE 1836 keyframes in 1812s downgraded=327 loops=0 anchors=3
+ANCH2_EXIT=0

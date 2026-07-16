@@ -1,0 +1,4 @@
+4774 frames -> 955 keyframes (stride 5)
+Using cache found in /home/hari/.cache/torch/hub/facebookresearch_dinov2_main
+Loading pretrained dinov2_vitg14 from torch hub
+  kf 10/955 t=9s extent=[0.4 0.8 0.7]m scale=4.90

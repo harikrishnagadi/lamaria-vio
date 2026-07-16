@@ -1,0 +1,71 @@
+gravity init: window t=0.50s std=1.232 |g|=9.789
+T_imu<-cam0 loaded; rot angle 104.6 deg
+Using cache found in /home/hari/.cache/torch/hub/facebookresearch_dinov2_main
+Loading pretrained dinov2_vitg14 from torch hub
+[anchor] tile 2683-1247: 1,483,978 corridor pts
+[anchor] map cloud ready: 1,380,189 pts @ 0.2m
+LiDAR map anchoring: ON
+  kf 10/1836 t=7s extent=[1.6 0.6 0.4]m scale=2.10
+  kf 20/1836 t=16s extent=[2.1 1.7 0.7]m scale=0.92
+  kf 30/1836 t=25s extent=[2.2 2.  0.9]m scale=1.18
+  kf 40/1836 t=35s extent=[2.2 2.2 0.9]m scale=1.51
+[anchor] ground z-shift locked: 420.83m
+    [anchor-skip] kf50: {'fitness': 0.5319402985074627, 'rmse': 0.41404091035969415, 'corr_t': 5.5380195650226405, 'corr_r': 22.110982946611287, 'reason': 'rejected'}
+  kf 50/1836 t=45s extent=[2.2 2.2 0.9]m scale=1.55
+  kf 60/1836 t=54s extent=[2.2 2.2 0.9]m scale=1.27
+  kf 70/1836 t=63s extent=[2.8 2.2 1.1]m scale=4.68
+  kf 80/1836 t=73s extent=[11.6  4.1  1.9]m scale=5.23
+  kf 90/1836 t=82s extent=[18.3 11.4  2.2]m scale=4.58
+    [anchor-skip] kf100: {'fitness': 0.20360304395092405, 'rmse': 0.5053519428497824, 'corr_t': 16.40483254209515, 'corr_r': 35.701629960515426, 'reason': 'rejected'}
+  kf 100/1836 t=92s extent=[24.2 16.6  2.5]m scale=4.46
+  kf 110/1836 t=102s extent=[31.4 27.   2.4]m scale=6.36
+  kf 120/1836 t=111s extent=[39.3 37.   2.5]m scale=6.97
+    [anchor-skip] kf125: {'fitness': 0.23789270954539984, 'rmse': 0.5051436454354508, 'corr_t': 6.450473954857482, 'corr_r': 19.740061366885136, 'reason': 'rejected'}
+  kf 130/1836 t=121s extent=[46.6 45.   2.5]m scale=7.72
+  kf 140/1836 t=131s extent=[49.6 44.3  2.8]m scale=2.23
+    [anchor-skip] kf150: {'fitness': 0.4856512141280353, 'rmse': 0.4637576510085016, 'corr_t': 9.045930385016415, 'corr_r': 23.365787934460435, 'reason': 'rejected'}
+  kf 150/1836 t=141s extent=[49.5 45.2  2.8]m scale=1.74
+  kf 160/1836 t=151s extent=[49.7 44.9  2.8]m scale=3.17
+  kf 170/1836 t=160s extent=[50.5 44.4  3. ]m scale=2.03
+    [anchor-skip] kf175: {'fitness': 0.5513570425830604, 'rmse': 0.40521426693554086, 'corr_t': 15.113846609035892, 'corr_r': 31.226255918968484, 'reason': 'rejected'}
+  kf 180/1836 t=171s extent=[52.  44.2  3.5]m scale=2.00
+  kf 190/1836 t=180s extent=[51.2 45.2  3.8]m scale=8.36
+    [anchor-skip] kf200: {'fitness': 0.3257303546320887, 'rmse': 0.46009626010139343, 'corr_t': 9.579693333701568, 'corr_r': 12.080184514541335, 'reason': 'rejected'}
+  kf 200/1836 t=190s extent=[60.4 45.1  4.1]m scale=8.43
+  kf 210/1836 t=199s extent=[72.3 45.4  3.9]m scale=7.09
+  kf 220/1836 t=209s extent=[82.1 44.5  3.9]m scale=5.34
+    [anchor-skip] kf225: {'fitness': 0.20172188885990086, 'rmse': 0.5234342250590962, 'corr_t': 6.458743821460532, 'corr_r': 49.4923235966863, 'reason': 'rejected'}
+  kf 230/1836 t=219s extent=[88.9 45.3  4.3]m scale=4.61
+  kf 240/1836 t=228s extent=[89.4 44.4  4.5]m scale=1.89
+    [anchor-skip] kf250: {'fitness': 0.8641059602649006, 'rmse': 0.39626744885930026, 'corr_t': 1.42712508750466, 'corr_r': 20.124069236324456, 'reason': 'rejected'}
+  kf 250/1836 t=239s extent=[89.5 44.3  4.6]m scale=1.35
+  kf 260/1836 t=248s extent=[90.1 43.7  4.8]m scale=2.23
+  kf 290/1836 t=276s extent=[97.3 42.9  4.7]m scale=4.88
+    [anchor-skip] kf300: {'fitness': 0.35468422627955704, 'rmse': 0.4523642488166168, 'corr_t': 12.012970925126846, 'corr_r': 152.7588208616854, 'reason': 'rejected'}
+  kf 300/1836 t=286s extent=[104.6  43.    4.7]m scale=4.66
+  kf 310/1836 t=296s extent=[110.4  42.8   4.7]m scale=3.36
+  kf 320/1836 t=305s extent=[119.2  43.2   4.7]m scale=3.87
+    [anchor-skip] kf325: {'fitness': 0.18097518502394427, 'rmse': 0.5699356866533541, 'corr_t': 1.9901496812880601, 'corr_r': 38.06714659931786, 'reason': 'rejected'}
+  kf 330/1836 t=315s extent=[125.9  43.1   4.8]m scale=4.85
+  kf 340/1836 t=325s extent=[130.6  43.    4.7]m scale=2.60
+    [anchor-skip] kf350: {'fitness': 0.41308572662491905, 'rmse': 0.5330406958887774, 'corr_t': 15.020810009913726, 'corr_r': 56.19955810239207, 'reason': 'rejected'}
+  kf 350/1836 t=335s extent=[134.3  42.8   4.7]m scale=2.49
+  kf 390/1836 t=372s extent=[135.   44.6   4.7]m scale=1.90
+  kf 410/1836 t=391s extent=[135.1  44.6   4.7]m scale=2.46
+  kf 420/1836 t=400s extent=[135.   44.7   4.7]m scale=1.35
+    [anchor-skip] kf425: {'fitness': 0.4765719834911386, 'rmse': 0.4360074668069614, 'corr_t': 15.960137484161756, 'corr_r': 26.489446496173258, 'reason': 'rejected'}
+  kf 430/1836 t=411s extent=[135.3  45.4   4.7]m scale=3.55
+  kf 440/1836 t=420s extent=[135.5  56.    4.7]m scale=6.06
+    [anchor-skip] kf450: {'fitness': 0.16094024972764603, 'rmse': 0.49132508847379064, 'corr_t': 8.371524076097224, 'corr_r': 101.15441043227649, 'reason': 'rejected'}
+  kf 450/1836 t=430s extent=[135.5  66.6   4.7]m scale=5.59
+  kf 460/1836 t=440s extent=[136.4  73.1   4.7]m scale=3.99
+  kf 470/1836 t=449s extent=[137.   80.    4.7]m scale=3.29
+    [anchor-skip] kf475: {'fitness': 0.22551838958680187, 'rmse': 0.5523600879886982, 'corr_t': 24.319710824883167, 'corr_r': 90.2589672265946, 'reason': 'rejected'}
+  kf 490/1836 t=469s extent=[136.   98.4   4.7]m scale=3.49
+    [anchor-skip] kf500: {'fitness': 0.2424511545293073, 'rmse': 0.5355968256688409, 'corr_t': 2.9237657782992716, 'corr_r': 26.792703478500155, 'reason': 'rejected'}
+  kf 500/1836 t=479s extent=[136.9  96.6   4.6]m scale=2.09
+  kf 510/1836 t=489s extent=[137.1  96.1   4.6]m scale=1.20
+  kf 520/1836 t=498s extent=[141.7  94.7   4.6]m scale=2.54
+    [anchor-skip] kf525: {'fitness': 0.4253061224489796, 'rmse': 0.4664058764603701, 'corr_t': 16.28173158015521, 'corr_r': 24.879054532531274, 'reason': 'rejected'}
+  kf 530/1836 t=509s extent=[136.3  97.5   4.6]m scale=3.92
+  kf 540/1836 t=518s extent=[140.   97.6   4.6]m scale=4.74

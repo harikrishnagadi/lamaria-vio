@@ -1,0 +1,163 @@
+gravity init: window t=1.00s std=1.477 |g|=9.746
+T_imu<-cam0 loaded; rot angle 104.6 deg
+Using cache found in /home/hari/.cache/torch/hub/facebookresearch_dinov2_main
+Loading pretrained dinov2_vitg14 from torch hub
+  kf 10/2027 t=7s extent=[2.5 2.6 0.1]m scale=8.36
+  kf 20/2027 t=16s extent=[4.  2.7 1. ]m scale=2.78
+  kf 30/2027 t=25s extent=[3.8 2.4 1. ]m scale=3.33
+  kf 40/2027 t=34s extent=[3.7 2.3 1.1]m scale=1.99
+  kf 50/2027 t=43s extent=[3.6 2.3 1.1]m scale=3.62
+  kf 70/2027 t=62s extent=[3.1 7.4 1.4]m scale=8.71
+  kf 90/2027 t=80s extent=[10.6  9.8  1.9]m scale=7.12
+  kf 110/2027 t=98s extent=[13.3 18.2  2. ]m scale=9.21
+  kf 120/2027 t=107s extent=[22.3 20.   2. ]m scale=7.52
+  kf 130/2027 t=116s extent=[31.2 22.1  1.9]m scale=7.13
+  kf 150/2027 t=134s extent=[35.6 27.9  1.9]m scale=2.21
+  kf 160/2027 t=144s extent=[35.5 28.   1.9]m scale=3.46
+  kf 170/2027 t=153s extent=[35.6 28.   1.9]m scale=1.03
+  kf 180/2027 t=162s extent=[35.6 28.   1.9]m scale=3.43
+  kf 190/2027 t=171s extent=[35.6 28.   1.9]m scale=3.42
+  kf 200/2027 t=180s extent=[35.4 31.5  1.9]m scale=3.03
+  kf 210/2027 t=189s extent=[35.3 37.4  2.3]m scale=4.03
+  kf 220/2027 t=199s extent=[35.2 42.4  3.8]m scale=3.72
+  kf 230/2027 t=208s extent=[35.  50.5  4.4]m scale=3.71
+  kf 240/2027 t=217s extent=[35.3 56.2  4.8]m scale=2.13
+  kf 250/2027 t=226s extent=[35.2 63.3  5.2]m scale=2.30
+  kf 270/2027 t=245s extent=[35.4 65.5  5.4]m scale=1.97
+  kf 280/2027 t=254s extent=[35.4 65.7  5.9]m scale=1.09
+  kf 290/2027 t=263s extent=[35.5 65.8  5.8]m scale=1.34
+  kf 300/2027 t=272s extent=[35.4 65.7  5.8]m scale=2.50
+  kf 310/2027 t=282s extent=[35.8 66.5  5.9]m scale=1.61
+  kf 320/2027 t=291s extent=[35.7 69.3  5.9]m scale=2.07
+  kf 330/2027 t=300s extent=[36.1 72.8  5.9]m scale=4.23
+  kf 340/2027 t=309s extent=[35.5 83.8  5.9]m scale=6.33
+  kf 350/2027 t=318s extent=[35.7 94.   5.9]m scale=5.34
+  kf 360/2027 t=327s extent=[ 35.7 102.9   5.9]m scale=4.37
+  kf 370/2027 t=337s extent=[ 35.8 102.8   5.9]m scale=2.18
+  kf 380/2027 t=346s extent=[ 35.7 103.    5.9]m scale=3.29
+  kf 390/2027 t=355s extent=[ 35.7 103.2   5.9]m scale=3.27
+  kf 400/2027 t=364s extent=[ 35.7 103.1   5.9]m scale=2.58
+  kf 410/2027 t=374s extent=[ 35.9 103.    5.9]m scale=6.27
+  kf 420/2027 t=383s extent=[ 35.7 103.2   5.9]m scale=8.71
+  kf 430/2027 t=392s extent=[ 43.2 103.6   5.9]m scale=8.20
+  kf 440/2027 t=401s extent=[ 55.7 103.6   5.9]m scale=7.40
+  kf 450/2027 t=410s extent=[ 68.  105.4   5.9]m scale=3.50
+  kf 460/2027 t=420s extent=[ 69.7 106.5   5.9]m scale=3.00
+  kf 470/2027 t=429s extent=[ 71.3 105.3   5.9]m scale=2.53
+  kf 500/2027 t=456s extent=[100.7 107.8   5.9]m scale=8.15
+  kf 510/2027 t=466s extent=[108.5 107.9   5.9]m scale=6.21
+  kf 520/2027 t=475s extent=[111.3 109.7   5.9]m scale=2.46
+  kf 530/2027 t=484s extent=[112.7 109.8   5.9]m scale=2.47
+  kf 540/2027 t=494s extent=[110.9 112.2   5.9]m scale=2.30
+  kf 570/2027 t=522s extent=[123.4 108.9   5.9]m scale=5.00
+  kf 580/2027 t=531s extent=[133.6 110.1   5.9]m scale=4.45
+  kf 590/2027 t=540s extent=[142.7 115.    5.9]m scale=8.20
+  kf 600/2027 t=549s extent=[150.6 114.8   5.9]m scale=6.68
+  kf 620/2027 t=568s extent=[165.9 117.6   5.9]m scale=2.51
+  kf 630/2027 t=577s extent=[164.1 122.8   5.9]m scale=2.92
+  kf 670/2027 t=615s extent=[161.  129.    5.9]m scale=4.68
+  kf 690/2027 t=633s extent=[178.8 129.6   5.9]m scale=8.89
+  kf 700/2027 t=642s extent=[181.  129.9   5.9]m scale=2.41
+  kf 710/2027 t=652s extent=[182.7 130.    5.9]m scale=4.92
+  kf 720/2027 t=661s extent=[186.8 127.4   5.9]m scale=4.34
+  kf 730/2027 t=670s extent=[187.8 126.3   5.9]m scale=3.40
+  kf 740/2027 t=680s extent=[187.9 128.9   5.9]m scale=2.69
+  kf 760/2027 t=699s extent=[188.  128.3   5.9]m scale=1.63
+  kf 770/2027 t=709s extent=[188.4 126.9   5.9]m scale=1.31
+  kf 780/2027 t=718s extent=[188.6 128.2   5.9]m scale=2.37
+  kf 790/2027 t=728s extent=[189.2 122.6   5.9]m scale=3.40
+  kf 800/2027 t=737s extent=[189.4 121.5   5.9]m scale=1.91
+  kf 810/2027 t=747s extent=[189.1 123.3   5.9]m scale=2.87
+  kf 820/2027 t=756s extent=[189.2 122.5   5.9]m scale=5.21
+  kf 830/2027 t=765s extent=[195.8 120.4   5.9]m scale=7.46
+  kf 840/2027 t=775s extent=[200.4 126.4   5.9]m scale=6.28
+  kf 850/2027 t=784s extent=[206.9 129.    5.9]m scale=5.83
+  kf 860/2027 t=793s extent=[210.5 134.8   5.9]m scale=6.44
+  kf 870/2027 t=802s extent=[220.7 133.7   5.9]m scale=5.32
+  kf 880/2027 t=812s extent=[226.9 140.9   5.9]m scale=4.05
+  kf 890/2027 t=821s extent=[230.3 144.4   5.9]m scale=6.01
+  kf 900/2027 t=830s extent=[230.8 143.2   5.9]m scale=3.18
+  kf 910/2027 t=840s extent=[231.4 142.1   5.9]m scale=1.93
+  kf 920/2027 t=849s extent=[232.3 140.2   5.9]m scale=2.32
+  kf 930/2027 t=859s extent=[232.3 140.    5.9]m scale=3.33
+  kf 980/2027 t=905s extent=[246.2 170.4   6.6]m scale=6.27
+  kf 1010/2027 t=934s extent=[247.1 184.6   6.3]m scale=10.11
+  kf 1020/2027 t=943s extent=[247.6 194.9   6.2]m scale=8.41
+  kf 1050/2027 t=972s extent=[248.5 202.5   6.2]m scale=11.35
+  kf 1080/2027 t=1000s extent=[247.7 231.4   6.2]m scale=7.47
+  kf 1090/2027 t=1009s extent=[246.2 235.4   6.2]m scale=7.94
+  kf 1100/2027 t=1019s extent=[247.8 233.7   6.5]m scale=9.06
+  kf 1120/2027 t=1037s extent=[248.7 232.9   7.2]m scale=2.17
+  kf 1130/2027 t=1047s extent=[252.8 228.6   7.2]m scale=1.93
+  kf 1140/2027 t=1057s extent=[249.5 232.    7.3]m scale=3.51
+  kf 1150/2027 t=1066s extent=[252.  229.5   7.2]m scale=2.64
+  kf 1160/2027 t=1076s extent=[253.1 228.3   7.1]m scale=2.99
+  kf 1180/2027 t=1094s extent=[253.3 228.    7.1]m scale=10.98
+  kf 1190/2027 t=1104s extent=[253.6 227.7   7.1]m scale=12.40
+  kf 1200/2027 t=1113s extent=[253.4 227.9   7.2]m scale=10.89
+  kf 1210/2027 t=1123s extent=[251.3 230.3   7.7]m scale=7.87
+  kf 1220/2027 t=1132s extent=[251.9 229.7   7.7]m scale=5.88
+  kf 1240/2027 t=1151s extent=[251.3 230.3   7.6]m scale=7.77
+  kf 1250/2027 t=1161s extent=[252.3 229.2   7.7]m scale=4.91
+  kf 1290/2027 t=1199s extent=[252.6 228.9   8.7]m scale=10.48
+  kf 1330/2027 t=1237s extent=[252.2 229.3   8.2]m scale=8.39
+  kf 1340/2027 t=1247s extent=[252.1 229.4   8.9]m scale=5.26
+  kf 1350/2027 t=1256s extent=[252.  229.5   9.2]m scale=2.17
+  kf 1360/2027 t=1266s extent=[255.2 225.6   9.1]m scale=3.76
+  kf 1370/2027 t=1276s extent=[254.1 227.1   9.4]m scale=1.90
+  kf 1380/2027 t=1285s extent=[255.4 225.5   9.3]m scale=2.84
+  kf 1420/2027 t=1324s extent=[253.7 227.5   9.4]m scale=6.13
+  kf 1430/2027 t=1333s extent=[254.1 227.    9.6]m scale=4.94
+  kf 1440/2027 t=1343s extent=[254.4 226.7   9.6]m scale=2.70
+  kf 1450/2027 t=1352s extent=[254.4 226.6   9.6]m scale=3.71
+  kf 1460/2027 t=1362s extent=[254.8 226.2   9.7]m scale=5.47
+  kf 1470/2027 t=1372s extent=[253.  228.3   9.7]m scale=4.86
+  kf 1480/2027 t=1381s extent=[252.9 228.5  10.3]m scale=4.29
+  kf 1490/2027 t=1391s extent=[253.5 227.8  10.3]m scale=3.47
+  kf 1500/2027 t=1401s extent=[254.4 226.7  10.4]m scale=2.09
+  kf 1510/2027 t=1410s extent=[254.2 227.   10.4]m scale=1.49
+  kf 1520/2027 t=1420s extent=[255.1 225.8  10.4]m scale=1.38
+  kf 1530/2027 t=1430s extent=[254.9 226.1  10.4]m scale=0.97
+  kf 1550/2027 t=1449s extent=[255.5 225.3  10.3]m scale=1.64
+  kf 1560/2027 t=1459s extent=[255.7 224.9  10.3]m scale=2.19
+  kf 1570/2027 t=1468s extent=[256.2 224.2  10.3]m scale=2.97
+  kf 1580/2027 t=1478s extent=[255.7 224.9  10.3]m scale=2.17
+  kf 1590/2027 t=1488s extent=[255.8 224.7  10.3]m scale=1.26
+  kf 1600/2027 t=1497s extent=[255.8 224.8  10.3]m scale=1.41
+  kf 1610/2027 t=1507s extent=[255.1 225.8  10.3]m scale=2.63
+  kf 1620/2027 t=1517s extent=[255.  225.9  10.3]m scale=1.50
+  kf 1630/2027 t=1526s extent=[255.6 225.1  10.3]m scale=1.65
+  kf 1640/2027 t=1536s extent=[255.3 225.5  10.3]m scale=1.69
+  kf 1650/2027 t=1546s extent=[255.3 225.5  10.3]m scale=1.58
+  kf 1660/2027 t=1555s extent=[255.1 225.8  10.3]m scale=3.57
+  kf 1670/2027 t=1565s extent=[256.6 223.7  10.3]m scale=2.36
+  kf 1680/2027 t=1575s extent=[256.5 223.8  10.3]m scale=3.83
+  kf 1690/2027 t=1585s extent=[256.5 223.7  10.3]m scale=3.64
+  kf 1700/2027 t=1594s extent=[255.8 224.7  10.3]m scale=4.97
+  kf 1720/2027 t=1614s extent=[261.7 224.1  10.3]m scale=3.18
+  kf 1730/2027 t=1623s extent=[272.  223.7  10.3]m scale=5.82
+  kf 1740/2027 t=1633s extent=[284.1 224.1  10.3]m scale=5.83
+  kf 1750/2027 t=1643s extent=[297.6 225.1  10.3]m scale=7.96
+  kf 1760/2027 t=1653s extent=[301.5 225.5  10.3]m scale=8.26
+  kf 1770/2027 t=1663s extent=[310.4 224.6  10.3]m scale=6.51
+  kf 1780/2027 t=1673s extent=[313.8 224.3  10.3]m scale=2.51
+  kf 1790/2027 t=1683s extent=[313.9 224.8  10.3]m scale=2.17
+  kf 1800/2027 t=1692s extent=[314.  224.6  10.3]m scale=1.98
+  kf 1810/2027 t=1702s extent=[314.1 224.2  10.3]m scale=1.70
+  kf 1820/2027 t=1712s extent=[314.6 223.6  10.3]m scale=1.33
+  kf 1830/2027 t=1721s extent=[314.4 224.   10.3]m scale=5.52
+  kf 1840/2027 t=1731s extent=[314.7 223.3  10.3]m scale=4.86
+  kf 1860/2027 t=1751s extent=[324.4 223.3  10.3]m scale=4.53
+  kf 1880/2027 t=1771s extent=[346.7 223.7  10.3]m scale=3.86
+  kf 1890/2027 t=1781s extent=[360.6 223.   10.3]m scale=5.03
+  kf 1900/2027 t=1791s extent=[361.9 224.8  10.3]m scale=3.85
+  kf 1910/2027 t=1800s extent=[364.6 225.5  10.3]m scale=4.51
+  kf 1920/2027 t=1810s extent=[368.3 225.2  10.3]m scale=5.77
+  kf 1940/2027 t=1829s extent=[378.7 225.5  10.3]m scale=10.01
+  kf 1950/2027 t=1839s extent=[383.4 225.7  10.3]m scale=7.70
+  kf 1960/2027 t=1849s extent=[387.1 226.   10.3]m scale=4.66
+  kf 1970/2027 t=1859s extent=[387.8 225.9  10.3]m scale=2.21
+  kf 1990/2027 t=1878s extent=[389.8 225.8  10.3]m scale=2.26
+  kf 2020/2027 t=1907s extent=[398.4 225.7  10.3]m scale=7.85
+SLAM_DONE 2027 keyframes in 1913s downgraded=436 loops=0
+S120B_EXIT=0

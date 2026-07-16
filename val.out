@@ -1,0 +1,18 @@
+gravity init: window t=0.00s std=0.369 |g|=9.894
+T_imu<-cam0 loaded; rot angle 105.0 deg
+Using cache found in /home/hari/.cache/torch/hub/facebookresearch_dinov2_main
+Loading pretrained dinov2_vitg14 from torch hub
+  kf 30/300 t=34s extent=[1.8 1.9 1.5]m scale=3.47
+  kf 50/300 t=59s extent=[6.3 8.5 3.7]m scale=1.12
+  kf 60/300 t=71s extent=[6.8 8.2 5.6]m scale=1.69
+  kf 110/300 t=133s extent=[10.5  8.7  5.4]m scale=2.10
+  kf 120/300 t=146s extent=[14.8  8.4  5.6]m scale=3.22
+  kf 130/300 t=158s extent=[20.3  8.7  5.1]m scale=3.02
+  kf 160/300 t=196s extent=[25.2 11.   4.5]m scale=7.44
+  kf 170/300 t=208s extent=[24.8 15.9  5.2]m scale=7.63
+  kf 210/300 t=257s extent=[29.4 27.1  5.3]m scale=1.47
+  kf 220/300 t=270s extent=[30.8 26.3  5.3]m scale=1.18
+  kf 250/300 t=308s extent=[30.7 26.5  5.4]m scale=1.48
+  kf 290/300 t=358s extent=[29.9 32.3  5.4]m scale=3.86
+SLAM_DONE 300 keyframes in 369s downgraded=148 loops=0
+VAL_EXIT=0

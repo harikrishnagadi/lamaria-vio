@@ -1,0 +1,19 @@
+4774 frames -> 150 keyframes (stride 5)
+Using cache found in /home/hari/.cache/torch/hub/facebookresearch_dinov2_main
+Loading pretrained dinov2_vitg14 from torch hub
+  kf 10/150 t=9s extent=[3.1 2.3 4.5]m scale=4.90
+  kf 20/150 t=21s extent=[2.5 4.3 8.4]m scale=5.69
+  kf 30/150 t=33s extent=[4.  4.  3.7]m scale=3.47
+  kf 40/150 t=45s extent=[15.9 12.8 30.5]m scale=5.70
+  kf 50/150 t=57s extent=[14.2  9.4 11.5]m scale=1.12
+  kf 60/150 t=68s extent=[42.4 28.9 31.9]m scale=1.69
+  kf 70/150 t=80s extent=[ 62.7 127.   28.9]m scale=1.40
+  kf 80/150 t=92s extent=[1065.6 1621.9 1075.4]m scale=1.89
+  kf 90/150 t=104s extent=[4280.5 4024.5 4232.8]m scale=2.20
+  kf 100/150 t=116s extent=[353.6 379.7 584.7]m scale=4.58
+  kf 110/150 t=128s extent=[1164.9  142.6 1381.6]m scale=2.10
+  kf 120/150 t=140s extent=[1990.2  845.7  422.6]m scale=3.22
+  kf 130/150 t=152s extent=[ 8169.5 14386.6 12757. ]m scale=3.02
+  kf 140/150 t=164s extent=[3445.1 1644.1  698.8]m scale=7.68
+SLAM_DONE 150 keyframes in 175s
+T150_EXIT=0

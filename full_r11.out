@@ -1,0 +1,31 @@
+4774 frames -> 955 keyframes (stride 5)
+Using cache found in /home/hari/.cache/torch/hub/facebookresearch_dinov2_main
+Loading pretrained dinov2_vitg14 from torch hub
+  kf 10/955 t=9s extent=[1.2 1.2 2.8]m scale=4.90
+  kf 20/955 t=21s extent=[1.6 4.9 7.8]m scale=5.69
+  kf 30/955 t=33s extent=[1.8 2.7 6. ]m scale=3.47
+  kf 40/955 t=44s extent=[21.5  8.4 11.8]m scale=5.70
+  kf 50/955 t=56s extent=[13.3  2.2 14.3]m scale=1.12
+  kf 60/955 t=67s extent=[19.3 10.2 47.1]m scale=1.69
+  kf 70/955 t=79s extent=[31.1 28.4 47.7]m scale=1.40
+  kf 80/955 t=90s extent=[39.6 43.2 48.4]m scale=1.89
+Traceback (most recent call last):
+  File "/home/hari/lamaria/maslam/run_slam.py", line 59, in <module>
+    be.add_kf(ts, rc, world[wi])
+  File "/home/hari/lamaria/maslam/backend.py", line 55, in add_kf
+    self.isam.update(g, vv); self.est = self.isam.calculateEstimate()
+    ^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: 
+Indeterminant linear system detected while working near variable
+8646911284551352405 (Symbol: x85).
+
+Thrown when a linear system is ill-posed.  The most common cause for this
+error is having underconstrained variables.  Mathematically, the system is
+underdetermined.  See the GTSAM Doxygen documentation at
+http://borg.cc.gatech.edu/ on gtsam::IndeterminantLinearSystemException for
+more information.
+SLAM_RC=1
+=== FULL R_11 MapAnything-VI-SLAM vs pGT ===
+SE3:
+Sim3:
+FULL_DONE

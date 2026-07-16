@@ -1,0 +1,36 @@
+Using cache found in /home/hari/.cache/torch/hub/facebookresearch_dinov2_main
+/home/hari/.cache/torch/hub/facebookresearch_dinov2_main/dinov2/layers/swiglu_ffn.py:51: UserWarning: xFormers is not available (SwiGLU)
+  warnings.warn("xFormers is not available (SwiGLU)")
+/home/hari/.cache/torch/hub/facebookresearch_dinov2_main/dinov2/layers/attention.py:33: UserWarning: xFormers is not available (Attention)
+  warnings.warn("xFormers is not available (Attention)")
+/home/hari/.cache/torch/hub/facebookresearch_dinov2_main/dinov2/layers/block.py:40: UserWarning: xFormers is not available (Block)
+  warnings.warn("xFormers is not available (Block)")
+R_01_easy: 145 kf, 549 revisit pairs, 0 hard negs
+R_02_easy: 149 kf, 0 revisit pairs, 2602 hard negs
+R_03_easy: 159 kf, 983 revisit pairs, 0 hard negs
+R_04_medium: 263 kf, 0 revisit pairs, 17083 hard negs
+R_05_medium: 308 kf, 672 revisit pairs, 20800 hard negs
+R_06_medium: 391 kf, 0 revisit pairs, 49386 hard negs
+R_07_medium: 401 kf, 0 revisit pairs, 52134 hard negs
+R_08_hard: 617 kf, 0 revisit pairs, 134971 hard negs
+R_09_hard: 781 kf, 0 revisit pairs, 234998 hard negs
+R_10_hard: 937 kf, 349 revisit pairs, 356700 hard negs
+R_11_5cp: 212 kf, 0 revisit pairs, 13588 hard negs
+R_12_10cp: 428 kf, 0 revisit pairs, 71933 hard negs
+R_13_15cp: 598 kf, 178 revisit pairs, 129689 hard negs
+sequence_1_19: 386 kf, 0 revisit pairs, 50937 hard negs
+sequence_1_20: 475 kf, 16 revisit pairs, 83084 hard negs
+sequence_2_11: 450 kf, 396 revisit pairs, 65588 hard negs
+sequence_2_12: 659 kf, 0 revisit pairs, 159273 hard negs
+sequence_3_17: 722 kf, 0 revisit pairs, 151575 hard negs
+sequence_3_18: 668 kf, 0 revisit pairs, 162412 hard negs
+sequence_4_10: 472 kf, 0 revisit pairs, 88412 hard negs
+sequence_4_11: 364 kf, 0 revisit pairs, 49363 hard negs
+/home/hari/lamaria/maslam/gen_memory_data.py:22: UserWarning: loadtxt: input contained no data: "/home/hari/lamaria/data/training/sequence_5_11/pgt.txt"
+  pgt = np.loadtxt(f"{base}/pgt.txt"); pt, pp = pgt[:, 0] / 1e9, pgt[:, 1:4]
+Traceback (most recent call last):
+  File "/home/hari/lamaria/maslam/gen_memory_data.py", line 22, in <module>
+    pgt = np.loadtxt(f"{base}/pgt.txt"); pt, pp = pgt[:, 0] / 1e9, pgt[:, 1:4]
+                                                  ~~~^^^^^^
+IndexError: too many indices for array: array is 1-dimensional, but 2 were indexed
+MD_EXIT=1
