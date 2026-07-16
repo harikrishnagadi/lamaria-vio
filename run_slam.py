@@ -101,6 +101,13 @@ print(f"gravity init: window t={_bw:.2f}s std={_best:.3f} |g|={np.linalg.norm(ac
 # camera->body extrinsic (Aria cam0<->IMU rotation ~105 deg; conjugate ALL visual factors)
 _c = yaml.safe_load(open(f"{base}/calib_cam0.yaml"))
 Tic = np.array(_c["Tic"], dtype=np.float64)
+if __import__("os").environ.get("EXT_FIX"):
+    # device-constant ~2.9deg Tic rotation error found via precision-VIO (2026-07-16)
+    from scipy.spatial.transform import Rotation as _Rot
+    _Rd = _Rot.from_rotvec(-np.array([0.01074, -0.05062, 0.01700])).as_matrix()
+    _T = np.eye(4); _T[:3, :3] = _Rd
+    Tic = _T @ Tic
+    print("EXT_FIX applied to Tic", flush=True)
 Tci = np.linalg.inv(Tic)
 
 
