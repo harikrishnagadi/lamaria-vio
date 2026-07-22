@@ -42,7 +42,7 @@ out = {}
 for seq in SEQS:
     gt_t, gt_p = load_traj(f"{D}/{seq}/pgt.txt")
     entry = {"gt": gt_p[:: max(1, len(gt_p) // 3000)].round(2).tolist()}
-    for label, fname in [("frozen", f"{P}/{seq}_odo.txt"), ("ft", f"{P}/{seq}_ft.txt"), ("kf2", f"{P}/{seq}_kf2.txt"), ("max", f"{P}/{seq}_max.txt"), ("vio", f"{P}/{seq}_viochain.txt")]:
+    for label, fname in [("frozen", f"{P}/{seq}_odo.txt"), ("ft", f"{P}/{seq}_ft.txt"), ("kf2", f"{P}/{seq}_kf2.txt"), ("max", f"{P}/{seq}_max.txt"), ("vio", f"{P}/{seq}_viochain.txt"), ("isam", f"{P}/{seq}_isam.txt")]:
         if not os.path.exists(fname):
             continue
         et, ep = load_traj(fname)

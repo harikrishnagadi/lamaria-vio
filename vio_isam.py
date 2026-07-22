@@ -60,16 +60,70 @@ for cam in cams:
         T = np.block([[Rd @ T[:3, :3], (Rd @ T[:3, 3]).reshape(3, 1)], [np.zeros((1, 3)), np.ones((1, 1))]])
     bps[cam] = gtsam.Pose3(gtsam.Rot3(T[:3, :3]), gtsam.Point3(*T[:3, 3]))
 
-# ---- tracks (precomputed) ----
+# ---- tracks: cam0 backbone only (cam1 enters via per-frame stereo matching) ----
 t0 = time.time()
-tracks = track_sequence(paths, min_len=a.min_track)
+tracks = track_sequence({0: paths[0]}, min_len=a.min_track)
 obs_by_frame = {}
 track_obs = {}          # tid -> list[(fi, cam, u, v)] in frame order
 for tid, (cam, obs) in tracks.items():
     for fi, u, v in obs:
         obs_by_frame.setdefault(fi, []).append((tid, cam, u, v))
         track_obs.setdefault(tid, []).append((fi, cam, u, v))
-print(f"{n} frames, {len(tracks)} tracks in {time.time()-t0:.0f}s", flush=True)
+print(f"{n} frames, {len(tracks)} cam0 tracks in {time.time()-t0:.0f}s", flush=True)
+
+# ---- FIX 1: stereo pre-pass — cross-LK cam0->cam1 at every synced frame ----
+# The rig is a metric depth sensor every 50 ms; epipolar-gate with the factory
+# relative extrinsic (EXT_FIX is body-side, cancels in the relative transform).
+import cv2
+
+c0 = yaml.safe_load(open(f"{base}/calib_cam0.yaml"))
+c1 = yaml.safe_load(open(f"{base}/calib_cam1.yaml"))
+T0 = np.array(c0["Tic"], dtype=np.float64)   # imu<-cam
+T1 = np.array(c1["Tic"], dtype=np.float64)
+T_c1_c0 = np.linalg.inv(T1) @ T0             # cam1 <- cam0
+R10, t10 = T_c1_c0[:3, :3], T_c1_c0[:3, 3]
+print(f"stereo baseline |t| = {np.linalg.norm(t10):.3f} m", flush=True)
+Ex = np.array([[0, -t10[2], t10[1]], [t10[2], 0, -t10[0]], [-t10[1], t10[0], 0]]) @ R10
+K0m = np.array([[c0["calibration"][0], 0, c0["calibration"][2]],
+                [0, c0["calibration"][1], c0["calibration"][3]], [0, 0, 1.0]])
+K1m = np.array([[c1["calibration"][0], 0, c1["calibration"][2]],
+                [0, c1["calibration"][1], c1["calibration"][3]], [0, 0, 1.0]])
+Fm = np.linalg.inv(K1m).T @ Ex @ np.linalg.inv(K0m)
+
+pts_by_frame = {}
+for tid, (cam, obs) in tracks.items():
+    for fi, u, v in obs:
+        pts_by_frame.setdefault(fi, []).append((tid, u, v))
+
+LKS = dict(winSize=(21, 21), maxLevel=3,
+           criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 30, 0.01))
+stereo_obs = {}          # (tid, fi) -> (u1, v1)
+t0 = time.time()
+for fi in range(n):
+    pl = pts_by_frame.get(fi)
+    if not pl:
+        continue
+    img0 = cv2.imread(paths[0][fi], cv2.IMREAD_GRAYSCALE)
+    img1 = cv2.imread(paths[1][fi], cv2.IMREAD_GRAYSCALE)
+    p0 = np.array([[u, v] for _, u, v in pl], np.float32).reshape(-1, 1, 2)
+    p1, st, _ = cv2.calcOpticalFlowPyrLK(img0, img1, p0, None, **LKS)
+    p0b, st2, _ = cv2.calcOpticalFlowPyrLK(img1, img0, p1, None, **LKS)
+    fb = np.linalg.norm(p0b.reshape(-1, 2) - p0.reshape(-1, 2), axis=1)
+    p1 = p1.reshape(-1, 2)
+    h1, w1 = img1.shape[:2]
+    for k, (tid, u, v) in enumerate(pl):
+        if st[k] != 1 or st2[k] != 1 or fb[k] > 0.8:
+            continue
+        u1, v1 = float(p1[k, 0]), float(p1[k, 1])
+        if not (4 < u1 < w1 - 4 and 4 < v1 < h1 - 4):
+            continue
+        l_ = Fm @ np.array([u, v, 1.0])
+        d_ = abs(l_ @ np.array([u1, v1, 1.0])) / max(np.hypot(l_[0], l_[1]), 1e-9)
+        if d_ < 2.0:
+            stereo_obs[(tid, fi)] = (u1, v1)
+    if fi % 300 == 0:
+        print(f"  [stereo] frame {fi}/{n} pairs={len(stereo_obs)} ({time.time()-t0:.0f}s)", flush=True)
+print(f"stereo pairs: {len(stereo_obs)} in {time.time()-t0:.0f}s", flush=True)
 
 imu = IMUHandler(f"{base}/imu.txt")
 
@@ -113,62 +167,77 @@ def cam_pose(fi_, cam_, est_pose):
     return est_pose.compose(bps[cam_])
 
 def try_triangulate(tid):
-    """Triangulate candidate track from current estimates; activate if clean."""
+    """FIX 1: STEREO BIRTH — instant metric triangulation from the rig at frame i.
+    No motion baseline, no 0.4s wait, no position prior (FIX 4): the fixed
+    inter-camera baseline conditions the landmark by itself."""
     global n_lm
+    if (tid, i) not in stereo_obs:
+        return None
     obs = track_obs[tid]
     seen = [(fi, cam, u_, v_) for fi, cam, u_, v_ in obs if fi <= i]
-    if len(seen) < 5 or (ts[seen[-1][0]] - ts[seen[0][0]]) < 0.4:
+    if len(seen) < 2:
         return None
-    # PARALLAX GATE: landmark is unconstrained without baseline (static start!)
-    c_first = np.asarray(isam.calculateEstimatePose3(X(seen[0][0])).translation())
-    c_last = np.asarray(isam.calculateEstimatePose3(X(seen[-1][0])).translation())
-    if np.linalg.norm(c_last - c_first) < 0.30:
-        return None
+    u0, v0 = seen[-1][2], seen[-1][3]
+    u1, v1 = stereo_obs[(tid, i)]
+    Xi = isam.calculateEstimatePose3(X(i))
+    Tc0, Tc1 = Xi.compose(bps[0]), Xi.compose(bps[1])
     try:
-        poses = gtsam.Pose3Vector()
-        meas = gtsam.Point2Vector()
-        cam0 = seen[0][1]
-        for fi, cam, u_, v_ in seen[:: max(1, len(seen) // 8)]:
-            if cam != cam0:
-                continue
-            poses.append(isam.calculateEstimatePose3(X(fi)).compose(bps[cam]))
-            meas.append(gtsam.Point2(u_, v_))
-        if len(poses) < 3:
+        poses = gtsam.Pose3Vector([Tc0, Tc1])
+        # NOTE: two-view triangulation across DIFFERENT intrinsics — use cam0 K
+        # for both is wrong; use CameraSetCal3_S2 path via manual DLT instead:
+        r0 = np.linalg.inv(K0m) @ np.array([u0, v0, 1.0])
+        r1 = np.linalg.inv(K1m) @ np.array([u1, v1, 1.0])
+        M0, M1 = Tc0.matrix(), Tc1.matrix()
+        A = np.zeros((4, 4))
+        A[0] = r0[0] * M0inv(M0)[2] - M0inv(M0)[0]
+        A[1] = r0[1] * M0inv(M0)[2] - M0inv(M0)[1]
+        A[2] = r1[0] * M0inv(M1)[2] - M0inv(M1)[0]
+        A[3] = r1[1] * M0inv(M1)[2] - M0inv(M1)[1]
+        _, _, Vt = np.linalg.svd(A)
+        ph = Vt[-1]
+        if abs(ph[3]) < 1e-12:
             return None
-        pt = gtsam.triangulatePoint3(poses, Ks[cam0], meas, 1e-9, True)
+        pt = gtsam.Point3(*(ph[:3] / ph[3]))
     except Exception:
-        dead.add(tid)
         return None
-    # validate depth + reprojection on ALL seen obs
-    for fi, cam, u_, v_ in seen:
+    # conditioning gate: parallax angle between the two rays >= 0.8 deg
+    d0 = np.asarray(pt) - np.asarray(Tc0.translation())
+    d1 = np.asarray(pt) - np.asarray(Tc1.translation())
+    cosang = d0 @ d1 / max(np.linalg.norm(d0) * np.linalg.norm(d1), 1e-12)
+    if np.degrees(np.arccos(np.clip(cosang, -1, 1))) < 0.8:
+        return None
+    # depth + reprojection validation on both views and buffered cam0 history
+    checks = [(i, 0, u0, v0), (i, 1, u1, v1)] + [(fi, cam, u_, v_) for fi, cam, u_, v_ in seen[:-1]]
+    for fi, cam, u_, v_ in checks:
         Tc = isam.calculateEstimatePose3(X(fi)).compose(bps[cam])
         pc = Tc.transformTo(pt)
-        if pc[2] < 0.4 or pc[2] > 60.0:
+        if pc[2] < 0.3 or pc[2] > 25.0:
             dead.add(tid)
             return None
-        cammod = gtsam.PinholeCameraCal3_S2(Tc, Ks[cam])
         try:
-            pr = cammod.project(pt)
+            pr = gtsam.PinholeCameraCal3_S2(Tc, Ks[cam]).project(pt)
         except Exception:
             dead.add(tid)
             return None
         if np.linalg.norm(np.asarray(pr) - np.array([u_, v_])) > 3.0:
             dead.add(tid)
             return None
-    # activate
     gf = gtsam.NonlinearFactorGraph()
     vv = gtsam.Values()
     vv.insert(L(tid), pt)
-    # weak depth-scaled prior: keeps the landmark determined at ANY true parallax
-    depth0 = float(np.linalg.norm(np.asarray(pt) - c_last))
-    gf.push_back(gtsam.PriorFactorPoint3(L(tid), pt,
-        gtsam.noiseModel.Isotropic.Sigma(3, max(1.0, 0.5 * depth0))))
-    for fi, cam, u_, v_ in seen:
+    for fi, cam, u_, v_ in checks:
         gf.push_back(gtsam.GenericProjectionFactorCal3_S2(
             gtsam.Point2(u_, v_), PX, X(fi), L(tid), Ks[cam], bps[cam]))
     active[tid] = True
     n_lm += 1
     return gf, vv
+
+def M0inv(M):
+    """inverse of a camera pose matrix (world_T_cam) -> projection rows (cam_T_world)."""
+    Mi = np.eye(4)
+    Mi[:3, :3] = M[:3, :3].T
+    Mi[:3, 3] = -M[:3, :3].T @ M[:3, 3]
+    return Mi
 
 # per-frame static detection for ZUPTs (constrains the pre-motion IMU chain)
 gyro_n = np.linalg.norm(imu.accel * 0, axis=1) if False else None
@@ -185,6 +254,7 @@ ZUPT = gtsam.noiseModel.Isotropic.Sigma(3, 0.02)
 
 t_run = time.time()
 bias_est = b0
+diag_rows = []
 for i in range(1, n):
     pim = imu.preintegrate(ts[i - 1], ts[i], bias_est)
     prev_pose = isam.calculateEstimatePose3(X(i - 1))
@@ -193,9 +263,11 @@ for i in range(1, n):
     g = gtsam.NonlinearFactorGraph()
     vals = gtsam.Values()
     g.push_back(gtsam.CombinedImuFactor(X(i - 1), V(i - 1), X(i), V(i), B(i - 1), B(i), pim))
-    # feather-weight regularizer: kills numerical indeterminacy of the bias block
-    g.push_back(gtsam.PriorFactorConstantBias(B(i), b0,
-        gtsam.noiseModel.Diagonal.Sigmas(np.r_[1.0 * np.ones(3), 0.1 * np.ones(3)])))
+    # FIX 3: no per-frame feather bias (it let bias absorb real motion).
+    # Keep a regularizer ONLY during the first 20 vision-less frames.
+    if i < 20:
+        g.push_back(gtsam.PriorFactorConstantBias(B(i), b0,
+            gtsam.noiseModel.Diagonal.Sigmas(np.r_[1.0 * np.ones(3), 0.1 * np.ones(3)])))
     if is_static[i]:
         g.push_back(gtsam.PriorFactorVector(V(i), np.zeros(3), ZUPT))
     vals.insert(X(i), nav.pose())
@@ -222,7 +294,18 @@ for i in range(1, n):
                 continue
             gf_all.push_back(gtsam.GenericProjectionFactorCal3_S2(
                 gtsam.Point2(u_, v_), PX, X(i), L(tid), Ks[cam], bps[cam]))
-        elif n_act < 15 and n_seen_active + n_act < 60:   # landmark budget (classical VIO scale)
+            # FIX 1b: continuous stereo — attach the cam1 measurement too
+            if (tid, i) in stereo_obs:
+                u1_, v1_ = stereo_obs[(tid, i)]
+                try:
+                    Tc1_ = isam.calculateEstimatePose3(X(i)).compose(bps[1])
+                    pr1 = gtsam.PinholeCameraCal3_S2(Tc1_, Ks[1]).project(pt)
+                    if np.linalg.norm(np.asarray(pr1) - np.array([u1_, v1_])) <= 8.0:
+                        gf_all.push_back(gtsam.GenericProjectionFactorCal3_S2(
+                            gtsam.Point2(u1_, v1_), PX, X(i), L(tid), Ks[1], bps[1]))
+                except Exception:
+                    pass
+        elif n_act < 40 and n_seen_active + n_act < 120:   # relaxed budget (stereo conditions cheaply)
             r = try_triangulate(tid)
             if r is not None:
                 n_act += 1
@@ -237,6 +320,10 @@ for i in range(1, n):
             print(f"  [warn] vision update failed at frame {i}: {str(e)[:60]}", flush=True)
     if i % 50 == 0:   # bias getter not wrapped; refresh via full estimate periodically
         bias_est = isam.calculateEstimate().atConstantBias(B(i))
+    if i % 50 == 0:   # sidecar for the bias-vs-|omega| discriminator (fix 7 diagnostic)
+        m_ = (_it >= ts[i] - 0.25) & (_it <= ts[i] + 0.25)
+        w_ = float(_gy[m_].mean()) if m_.sum() else 0.0
+        diag_rows.append([ts[i], w_] + np.asarray(bias_est.accelerometer()).tolist())
     if i % 200 == 0:
         ba = np.linalg.norm(np.asarray(bias_est.accelerometer()))
         print(f"  frame {i}/{n} lm={n_lm} acc_b={ba:.3f} ({time.time()-t_run:.0f}s)", flush=True)
@@ -249,4 +336,5 @@ with open(a.out, "w") as fo:
         t_ = np.asarray(P.translation())
         fo.write(f"{int(ts[i]*1e9)} {t_[0]:.6f} {t_[1]:.6f} {t_[2]:.6f} "
                  f"{q[0]:.9f} {q[1]:.9f} {q[2]:.9f} {q[3]:.9f}\n")
+np.savetxt(a.out + ".biasdiag", np.array(diag_rows))
 print(f"VIOISAM_DONE {n} frames, {n_lm} landmarks, {time.time()-t_run:.0f}s", flush=True)
