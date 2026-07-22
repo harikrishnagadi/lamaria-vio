@@ -62,7 +62,9 @@ for cam in cams:
 
 # ---- tracks: cam0 backbone only (cam1 enters via per-frame stereo matching) ----
 t0 = time.time()
-tracks = track_sequence({0: paths[0]}, min_len=a.min_track)
+tracks = track_sequence(paths, min_len=a.min_track)   # BOTH cams as independent streams
+# (cross-cam stereo measured at 0.1 matches/frame — 75.3 deg between optical axes;
+#  the rig is NOT a usable appearance-stereo pair. Keep dual-mono coverage instead.)
 obs_by_frame = {}
 track_obs = {}          # tid -> list[(fi, cam, u, v)] in frame order
 for tid, (cam, obs) in tracks.items():
@@ -176,48 +178,35 @@ def cam_pose(fi_, cam_, est_pose):
     return est_pose.compose(bps[cam_])
 
 def try_triangulate(tid):
-    """FIX 1: STEREO BIRTH — instant metric triangulation from the rig at frame i.
-    No motion baseline, no 0.4s wait, no position prior (FIX 4): the fixed
-    inter-camera baseline conditions the landmark by itself."""
+    """Motion triangulation with PARALLAX-ANGLE conditioning gate (no position
+    priors, no crude baseline gate): activate only when the observing rays span
+    >= 1.0 deg — the proper determinacy condition."""
     global n_lm
-    if (tid, i) not in stereo_obs:
-        return None
     obs = track_obs[tid]
     seen = [(fi, cam, u_, v_) for fi, cam, u_, v_ in obs if fi <= i]
-    if len(seen) < 2:
+    if len(seen) < 5:
         return None
-    u0, v0 = seen[-1][2], seen[-1][3]
-    u1, v1 = stereo_obs[(tid, i)]
-    Xi = isam.calculateEstimatePose3(X(i))
-    Tc0, Tc1 = Xi.compose(bps[0]), Xi.compose(bps[1])
     try:
-        poses = gtsam.Pose3Vector([Tc0, Tc1])
-        # NOTE: two-view triangulation across DIFFERENT intrinsics — use cam0 K
-        # for both is wrong; use CameraSetCal3_S2 path via manual DLT instead:
-        r0 = np.linalg.inv(K0m) @ np.array([u0, v0, 1.0])
-        r1 = np.linalg.inv(K1m) @ np.array([u1, v1, 1.0])
-        M0, M1 = Tc0.matrix(), Tc1.matrix()
-        A = np.zeros((4, 4))
-        A[0] = r0[0] * M0inv(M0)[2] - M0inv(M0)[0]
-        A[1] = r0[1] * M0inv(M0)[2] - M0inv(M0)[1]
-        A[2] = r1[0] * M0inv(M1)[2] - M0inv(M1)[0]
-        A[3] = r1[1] * M0inv(M1)[2] - M0inv(M1)[1]
-        _, _, Vt = np.linalg.svd(A)
-        ph = Vt[-1]
-        if abs(ph[3]) < 1e-12:
+        poses = gtsam.Pose3Vector()
+        meas = gtsam.Point2Vector()
+        cam0 = seen[0][1]
+        for fi, cam, u_, v_ in seen[:: max(1, len(seen) // 8)]:
+            if cam != cam0:
+                continue
+            poses.append(isam.calculateEstimatePose3(X(fi)).compose(bps[cam]))
+            meas.append(gtsam.Point2(u_, v_))
+        if len(poses) < 3:
             return None
-        pt = gtsam.Point3(*(ph[:3] / ph[3]))
+        pt = gtsam.triangulatePoint3(poses, Ks[cam0], meas, 1e-9, True)
     except Exception:
         return None
-    # conditioning gate: parallax angle between the two rays >= 0.8 deg
-    d0 = np.asarray(pt) - np.asarray(Tc0.translation())
-    d1 = np.asarray(pt) - np.asarray(Tc1.translation())
-    cosang = d0 @ d1 / max(np.linalg.norm(d0) * np.linalg.norm(d1), 1e-12)
-    if np.degrees(np.arccos(np.clip(cosang, -1, 1))) < 0.8:
+    # parallax-angle conditioning gate over the full observation arc
+    d_first = np.asarray(pt) - np.asarray(poses[0].translation())
+    d_last = np.asarray(pt) - np.asarray(poses[len(poses) - 1].translation())
+    cosang = d_first @ d_last / max(np.linalg.norm(d_first) * np.linalg.norm(d_last), 1e-12)
+    if np.degrees(np.arccos(np.clip(cosang, -1, 1))) < 1.0:
         return None
-    # depth + reprojection validation on both views and buffered cam0 history
-    checks = [(i, 0, u0, v0), (i, 1, u1, v1)] + [(fi, cam, u_, v_) for fi, cam, u_, v_ in seen[:-1]]
-    for fi, cam, u_, v_ in checks:
+    for fi, cam, u_, v_ in seen:
         Tc = isam.calculateEstimatePose3(X(fi)).compose(bps[cam])
         pc = Tc.transformTo(pt)
         if pc[2] < 0.3 or pc[2] > 25.0:
@@ -234,7 +223,7 @@ def try_triangulate(tid):
     gf = gtsam.NonlinearFactorGraph()
     vv = gtsam.Values()
     vv.insert(L(tid), pt)
-    for fi, cam, u_, v_ in checks:
+    for fi, cam, u_, v_ in seen:
         gf.push_back(gtsam.GenericProjectionFactorCal3_S2(
             gtsam.Point2(u_, v_), PX, X(fi), L(tid), Ks[cam], bps[cam]))
     active[tid] = True
