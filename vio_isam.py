@@ -30,6 +30,7 @@ ap.add_argument("--cams", default="0,1")
 ap.add_argument("--min_track", type=int, default=8)
 ap.add_argument("--skip", type=int, default=10)
 ap.add_argument("--no_extfix", action="store_true")
+ap.add_argument("--lag", type=float, default=0.0, help="fixed-lag smoother window (s); 0 = full iSAM2")
 a = ap.parse_args()
 base = f"{a.data_root}/{a.seq}"
 
@@ -152,7 +153,44 @@ ip = gtsam.ISAM2Params()
 ip.setRelinearizeThreshold(0.05)
 ip.relinearizeSkip = 10
 ip.setFactorization("QR")   # Cholesky fails (Indeterminant) on the stiff IMU chain
-isam = gtsam.ISAM2(ip)
+if a.lag > 0:
+    import gtsam_unstable
+    isam = None
+    flsm = gtsam_unstable.IncrementalFixedLagSmoother(a.lag, ip)
+else:
+    isam = gtsam.ISAM2(ip)
+    flsm = None
+
+_cur_vals = None
+def upd(gg, vv, tmap=None):
+    """update either smoother; tmap: {key: t} for lag mode"""
+    global _cur_vals
+    if flsm is not None:
+        k = gtsam.FixedLagSmootherKeyTimestampMap()
+        for kk, tt_ in (tmap or {}).items():
+            k.insert((kk, tt_))
+        flsm.update(gg, vv, k)
+        _cur_vals = None
+    else:
+        isam.update(gg, vv)
+
+def _vals():
+    global _cur_vals
+    if _cur_vals is None:
+        _cur_vals = flsm.calculateEstimate()
+    return _cur_vals
+
+def est_pose(key):
+    return _vals().atPose3(key) if flsm is not None else est_pose(key)
+
+def est_vec(key):
+    return _vals().atVector(key) if flsm is not None else est_vec(key)
+
+def est_point(key):
+    return _vals().atPoint3(key) if flsm is not None else est_point(key)
+
+def est_bias(key):
+    return (_vals() if flsm is not None else isam.calculateEstimate()).atConstantBias(key)
 
 g = gtsam.NonlinearFactorGraph()
 vals = gtsam.Values()
@@ -166,7 +204,7 @@ g.push_back(gtsam.PriorFactorConstantBias(B(0), b0,
 vals.insert(X(0), pose0)
 vals.insert(V(0), np.zeros(3))
 vals.insert(B(0), b0)
-isam.update(g, vals)
+upd(g, vals, {X(0): ts[0], V(0): ts[0], B(0): ts[0]})
 
 PX = gtsam.noiseModel.Robust.Create(
     gtsam.noiseModel.mEstimator.Huber.Create(1.5), gtsam.noiseModel.Isotropic.Sigma(2, 1.0))
@@ -193,7 +231,7 @@ def try_triangulate(tid):
         for fi, cam, u_, v_ in seen[:: max(1, len(seen) // 8)]:
             if cam != cam0:
                 continue
-            poses.append(isam.calculateEstimatePose3(X(fi)).compose(bps[cam]))
+            poses.append(est_pose(X(fi)).compose(bps[cam]))
             meas.append(gtsam.Point2(u_, v_))
         if len(poses) < 3:
             return None
@@ -207,7 +245,7 @@ def try_triangulate(tid):
     if np.degrees(np.arccos(np.clip(cosang, -1, 1))) < 1.0:
         return None
     for fi, cam, u_, v_ in seen:
-        Tc = isam.calculateEstimatePose3(X(fi)).compose(bps[cam])
+        Tc = est_pose(X(fi)).compose(bps[cam])
         pc = Tc.transformTo(pt)
         if pc[2] < 0.3 or pc[2] > 25.0:
             dead.add(tid)
@@ -222,10 +260,10 @@ def try_triangulate(tid):
             return None
     gf = gtsam.NonlinearFactorGraph()
     vv = gtsam.Values()
-    vv.insert(L(tid), pt)
+    vv.insert(lm_key(tid), pt)
     for fi, cam, u_, v_ in seen:
         gf.push_back(gtsam.GenericProjectionFactorCal3_S2(
-            gtsam.Point2(u_, v_), PX, X(fi), L(tid), Ks[cam], bps[cam]))
+            gtsam.Point2(u_, v_), PX, X(fi), lm_key(tid), Ks[cam], bps[cam]))
     active[tid] = True
     n_lm += 1
     return gf, vv
@@ -253,10 +291,16 @@ ZUPT = gtsam.noiseModel.Isotropic.Sigma(3, 0.02)
 t_run = time.time()
 bias_est = b0
 diag_rows = []
+sol_out = {}
+pending = [0]
+lm_last_ts = {}
+lm_gen = {}
+def lm_key(tid):
+    return L(tid * 4 + lm_gen.get(tid, 0))
 for i in range(1, n):
     pim = imu.preintegrate(ts[i - 1], ts[i], bias_est)
-    prev_pose = isam.calculateEstimatePose3(X(i - 1))
-    prev_vel = np.asarray(isam.calculateEstimateVector(V(i - 1)))
+    prev_pose = est_pose(X(i - 1))
+    prev_vel = np.asarray(est_vec(V(i - 1)))
     nav = pim.predict(gtsam.NavState(prev_pose, prev_vel), bias_est)
     g = gtsam.NonlinearFactorGraph()
     vals = gtsam.Values()
@@ -271,53 +315,74 @@ for i in range(1, n):
     vals.insert(X(i), nav.pose())
     vals.insert(V(i), nav.velocity())
     vals.insert(B(i), bias_est)
-    isam.update(g, vals)
+    upd(g, vals, {X(i): ts[i], V(i): ts[i], B(i): ts[i]})
 
     # vision: attach observations of active landmarks; try to activate candidates
     gf_all = gtsam.NonlinearFactorGraph()
     vv_all = gtsam.Values()
+    touched = set()
     n_act = 0
     n_seen_active = sum(1 for tid, _, _, _ in obs_by_frame.get(i, []) if tid in active)
     for tid, cam, u_, v_ in obs_by_frame.get(i, []):
         if tid in dead:
             continue
         if tid in active:
+            if a.lag > 0 and ts[i] - lm_last_ts.get(tid, ts[i]) > a.lag - 0.5:
+                del active[tid]              # marginalized out: retire, allow re-birth
+                if lm_gen.get(tid, 0) < 3:
+                    lm_gen[tid] = lm_gen.get(tid, 0) + 1
+                else:
+                    dead.add(tid)
+                continue
             try:
-                pt = isam.calculateEstimatePoint3(L(tid))
-                Tc = isam.calculateEstimatePose3(X(i)).compose(bps[cam])
+                pt = est_point(lm_key(tid))
+                Tc = est_pose(X(i)).compose(bps[cam])
                 pr = gtsam.PinholeCameraCal3_S2(Tc, Ks[cam]).project(pt)
                 if np.linalg.norm(np.asarray(pr) - np.array([u_, v_])) > 8.0:
                     continue
             except Exception:
                 continue
             gf_all.push_back(gtsam.GenericProjectionFactorCal3_S2(
-                gtsam.Point2(u_, v_), PX, X(i), L(tid), Ks[cam], bps[cam]))
+                gtsam.Point2(u_, v_), PX, X(i), lm_key(tid), Ks[cam], bps[cam]))
+            touched.add(tid)
             # FIX 1b: continuous stereo — attach the cam1 measurement too
             if (tid, i) in stereo_obs:
                 u1_, v1_ = stereo_obs[(tid, i)]
                 try:
-                    Tc1_ = isam.calculateEstimatePose3(X(i)).compose(bps[1])
+                    Tc1_ = est_pose(X(i)).compose(bps[1])
                     pr1 = gtsam.PinholeCameraCal3_S2(Tc1_, Ks[1]).project(pt)
                     if np.linalg.norm(np.asarray(pr1) - np.array([u1_, v1_])) <= 8.0:
                         gf_all.push_back(gtsam.GenericProjectionFactorCal3_S2(
-                            gtsam.Point2(u1_, v1_), PX, X(i), L(tid), Ks[1], bps[1]))
+                            gtsam.Point2(u1_, v1_), PX, X(i), lm_key(tid), Ks[1], bps[1]))
                 except Exception:
                     pass
         elif n_act < 40 and n_seen_active + n_act < 120:   # relaxed budget (stereo conditions cheaply)
             r = try_triangulate(tid)
             if r is not None:
                 n_act += 1
+                touched.add(tid)
                 gf, vv = r
                 for k in range(gf.size()):
                     gf_all.push_back(gf.at(k))
                 vv_all.insert(vv)
     if gf_all.size():
         try:
-            isam.update(gf_all, vv_all)
+            upd(gf_all, vv_all, {lm_key(t_): ts[i] for t_ in touched})
+            for t_ in touched:
+                lm_last_ts[t_] = ts[i]
         except Exception as e:
             print(f"  [warn] vision update failed at frame {i}: {str(e)[:60]}", flush=True)
+    # harvest poses about to leave the lag window (near-fully smoothed)
+    if a.lag > 0:
+        pending.append(i)
+        while pending and ts[pending[0]] < ts[i] - a.lag + 0.6:
+            j = pending.pop(0)
+            try:
+                sol_out[j] = est_pose(X(j))
+            except Exception:
+                pass
     if i % 50 == 0:   # bias getter not wrapped; refresh via full estimate periodically
-        bias_est = isam.calculateEstimate().atConstantBias(B(i))
+        bias_est = est_bias(B(i))
     if i % 50 == 0:   # sidecar for the bias-vs-|omega| discriminator (fix 7 diagnostic)
         m_ = (_it >= ts[i] - 0.25) & (_it <= ts[i] + 0.25)
         w_ = float(_gy[m_].mean()) if m_.sum() else 0.0
@@ -326,10 +391,21 @@ for i in range(1, n):
         ba = np.linalg.norm(np.asarray(bias_est.accelerometer()))
         print(f"  frame {i}/{n} lm={n_lm} acc_b={ba:.3f} ({time.time()-t_run:.0f}s)", flush=True)
 
-est = isam.calculateEstimate()
+if a.lag > 0:
+    for j in pending:
+        try:
+            sol_out[j] = est_pose(X(j))
+        except Exception:
+            pass
+    get_pose = lambda i_: sol_out.get(i_)
+else:
+    est = isam.calculateEstimate()
+    get_pose = lambda i_: est.atPose3(X(i_))
 with open(a.out, "w") as fo:
     for i in range(n):
-        P = est.atPose3(X(i))
+        P = get_pose(i)
+        if P is None:
+            continue
         q = Rotation.from_matrix(P.rotation().matrix()).as_quat()
         t_ = np.asarray(P.translation())
         fo.write(f"{int(ts[i]*1e9)} {t_[0]:.6f} {t_[1]:.6f} {t_[2]:.6f} "
