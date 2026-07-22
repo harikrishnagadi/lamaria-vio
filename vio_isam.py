@@ -82,7 +82,8 @@ T0 = np.array(c0["Tic"], dtype=np.float64)   # imu<-cam
 T1 = np.array(c1["Tic"], dtype=np.float64)
 T_c1_c0 = np.linalg.inv(T1) @ T0             # cam1 <- cam0
 R10, t10 = T_c1_c0[:3, :3], T_c1_c0[:3, 3]
-print(f"stereo baseline |t| = {np.linalg.norm(t10):.3f} m", flush=True)
+rot_ang_10 = np.degrees(np.arccos(np.clip((np.trace(R10) - 1) / 2, -1, 1)))
+print(f"stereo baseline |t| = {np.linalg.norm(t10):.3f} m, relative rot {rot_ang_10:.1f} deg", flush=True)
 Ex = np.array([[0, -t10[2], t10[1]], [t10[2], 0, -t10[0]], [-t10[1], t10[0], 0]]) @ R10
 K0m = np.array([[c0["calibration"][0], 0, c0["calibration"][2]],
                 [0, c0["calibration"][1], c0["calibration"][3]], [0, 0, 1.0]])
@@ -105,12 +106,20 @@ for fi in range(n):
         continue
     img0 = cv2.imread(paths[0][fi], cv2.IMREAD_GRAYSCALE)
     img1 = cv2.imread(paths[1][fi], cv2.IMREAD_GRAYSCALE)
+    if img1.shape != img0.shape:   # cam1 rectified to 757x569 vs cam0 758x572
+        img1 = cv2.copyMakeBorder(img1, 0, img0.shape[0] - img1.shape[0],
+                                  0, img0.shape[1] - img1.shape[1], cv2.BORDER_CONSTANT, value=0)
     p0 = np.array([[u, v] for _, u, v in pl], np.float32).reshape(-1, 1, 2)
-    p1, st, _ = cv2.calcOpticalFlowPyrLK(img0, img1, p0, None, **LKS)
+    # init cross-LK through the infinite homography (pre-warp the large inter-cam rotation)
+    Hinf = K1m @ R10 @ np.linalg.inv(K0m)
+    ph = (Hinf @ np.hstack([p0.reshape(-1, 2), np.ones((len(pl), 1))]).T).T
+    p1_init = (ph[:, :2] / ph[:, 2:3]).astype(np.float32).reshape(-1, 1, 2)
+    p1, st, _ = cv2.calcOpticalFlowPyrLK(img0, img1, p0, p1_init.copy(),
+                                         flags=cv2.OPTFLOW_USE_INITIAL_FLOW, **LKS)
     p0b, st2, _ = cv2.calcOpticalFlowPyrLK(img1, img0, p1, None, **LKS)
     fb = np.linalg.norm(p0b.reshape(-1, 2) - p0.reshape(-1, 2), axis=1)
     p1 = p1.reshape(-1, 2)
-    h1, w1 = img1.shape[:2]
+    h1, w1 = 569, 757   # true cam1 bounds (pre-padding)
     for k, (tid, u, v) in enumerate(pl):
         if st[k] != 1 or st2[k] != 1 or fb[k] > 0.8:
             continue
