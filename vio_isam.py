@@ -31,6 +31,7 @@ ap.add_argument("--min_track", type=int, default=8)
 ap.add_argument("--skip", type=int, default=10)
 ap.add_argument("--no_extfix", action="store_true")
 ap.add_argument("--lag", type=float, default=0.0, help="fixed-lag smoother window (s); 0 = full iSAM2")
+ap.add_argument("--reacq", action="store_true", help="ORB re-acquisition: merge revisit tracks into lost landmark ids (FIX 5)")
 a = ap.parse_args()
 base = f"{a.data_root}/{a.seq}"
 
@@ -63,7 +64,7 @@ for cam in cams:
 
 # ---- tracks: cam0 backbone only (cam1 enters via per-frame stereo matching) ----
 t0 = time.time()
-tracks = track_sequence(paths, min_len=a.min_track)   # BOTH cams as independent streams
+tracks = track_sequence(paths, min_len=a.min_track, reacq=a.reacq)   # BOTH cams as independent streams
 # (cross-cam stereo measured at 0.1 matches/frame — 75.3 deg between optical axes;
 #  the rig is NOT a usable appearance-stereo pair. Keep dual-mono coverage instead.)
 obs_by_frame = {}
