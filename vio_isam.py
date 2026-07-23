@@ -64,7 +64,8 @@ for cam in cams:
 
 # ---- tracks: cam0 backbone only (cam1 enters via per-frame stereo matching) ----
 t0 = time.time()
-tracks = track_sequence(paths, min_len=a.min_track, reacq=a.reacq)   # BOTH cams as independent streams
+MERGED = set()
+tracks = track_sequence(paths, min_len=a.min_track, reacq=a.reacq, merged_out=MERGED)   # BOTH cams as independent streams
 # (cross-cam stereo measured at 0.1 matches/frame — 75.3 deg between optical axes;
 #  the rig is NOT a usable appearance-stereo pair. Keep dual-mono coverage instead.)
 obs_by_frame = {}
@@ -269,6 +270,12 @@ def try_triangulate(tid):
     gf = gtsam.NonlinearFactorGraph()
     vv = gtsam.Values()
     vv.insert(lm_key(tid), pt)
+    if tid in MERGED:
+        # rank-collapse guard for merged landmarks (false merges lose rank)
+        d0_ = float(np.linalg.norm(np.asarray(pt) - np.asarray(
+            est_pose(X(i)).translation())))
+        gf.push_back(gtsam.PriorFactorPoint3(lm_key(tid), pt,
+            gtsam.noiseModel.Isotropic.Sigma(3, max(2.0, 2.0 * d0_))))
     for fi, cam, u_, v_ in seen:
         gf.push_back(gtsam.GenericProjectionFactorCal3_S2(
             gtsam.Point2(u_, v_), PX, X(fi), lm_key(tid), Ks[cam], bps[cam]))

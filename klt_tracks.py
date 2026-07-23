@@ -42,6 +42,7 @@ class CamTracker:
         self.lost = {}        # tid -> (desc, last_uv, last_frame)
         self.birth_desc = {}  # tid -> desc at birth
         self.n_merged = 0
+        self.merged_ids = set()
         self.cur_frame = 0
 
     def _record(self, fi):
@@ -97,6 +98,7 @@ class CamTracker:
                             used.add(best_t)
                             self.lost.pop(best_t, None)
                             self.n_merged += 1
+                            self.merged_ids.add(int(best_t))
                         else:
                             self.birth_desc[int(nid[j])] = dj
                 self.pts = np.vstack([self.pts, new]) if len(self.pts) else new
@@ -105,7 +107,7 @@ class CamTracker:
         self.prev = img
 
 
-def track_sequence(paths_by_cam, min_len=6, reacq=False):
+def track_sequence(paths_by_cam, min_len=6, reacq=False, merged_out=None):
     """paths_by_cam: {cam_index: [img_path per frame]} (same frame count).
     Returns {tid: (cam, [(frame_idx, u, v), ...])} with len >= min_len."""
     out = {}
@@ -122,5 +124,7 @@ def track_sequence(paths_by_cam, min_len=6, reacq=False):
                 out[tid] = (cam, obs)
         if reacq:
             print(f"  [reacq cam{cam}] merged {tr.n_merged} revisit tracks", flush=True)
+            if merged_out is not None:
+                merged_out.update(tr.merged_ids)
         tid0 = tr.next_id + 1
     return out
