@@ -223,6 +223,13 @@ def try_triangulate(tid):
     global n_lm
     obs = track_obs[tid]
     seen = [(fi, cam, u_, v_) for fi, cam, u_, v_ in obs if fi <= i]
+    # contiguous trailing stint only (reacq-merged tracks span death gaps)
+    cut = 0
+    for k in range(len(seen) - 1, 0, -1):
+        if ts[seen[k][0]] - ts[seen[k - 1][0]] > 2.0:
+            cut = k
+            break
+    seen = seen[cut:]
     if len(seen) < 5:
         return None
     try:
