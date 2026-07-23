@@ -365,6 +365,16 @@ for i in range(1, n):
                 for k in range(gf.size()):
                     gf_all.push_back(gf.at(k))
                 vv_all.insert(vv)
+    if gf_all.size() < 3:
+        # vision-starved frame: numerical stabilizer anchored at CURRENT bias
+        # (not zero -> no pull-to-zero distortion), prevents ill-posed windows
+        gs = gtsam.NonlinearFactorGraph()
+        gs.push_back(gtsam.PriorFactorConstantBias(B(i), bias_est,
+            gtsam.noiseModel.Diagonal.Sigmas(np.r_[0.5 * np.ones(3), 0.05 * np.ones(3)])))
+        try:
+            upd(gs, gtsam.Values(), {})
+        except Exception:
+            pass
     if gf_all.size():
         try:
             upd(gf_all, vv_all, {lm_key(t_): ts[i] for t_ in touched})
