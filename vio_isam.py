@@ -181,13 +181,13 @@ def _vals():
     return _cur_vals
 
 def est_pose(key):
-    return _vals().atPose3(key) if flsm is not None else est_pose(key)
+    return _vals().atPose3(key) if flsm is not None else getattr(isam, "calculateEstimatePose3")(key)
 
 def est_vec(key):
-    return _vals().atVector(key) if flsm is not None else est_vec(key)
+    return _vals().atVector(key) if flsm is not None else getattr(isam, "calculateEstimateVector")(key)
 
 def est_point(key):
-    return _vals().atPoint3(key) if flsm is not None else est_point(key)
+    return _vals().atPoint3(key) if flsm is not None else getattr(isam, "calculateEstimatePoint3")(key)
 
 def est_bias(key):
     return (_vals() if flsm is not None else isam.calculateEstimate()).atConstantBias(key)
