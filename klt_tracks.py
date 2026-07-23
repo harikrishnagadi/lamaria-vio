@@ -78,6 +78,7 @@ class CamTracker:
                     descs = orb_at(img, new)
                     lost_items = [(t, d) for t, (d, _, df) in self.lost.items()
                                   if self.cur_frame - df > 40]
+                    used = set()
                     for j in range(len(new)):
                         dj = descs.get(j)
                         if dj is None:
@@ -91,9 +92,10 @@ class CamTracker:
                                 second = h
                         # strict distance + ratio; false merges are later rejected by
                         # the 3px activation / 8px attach reprojection gates
-                        if best < 35 and best < 0.75 * second and best_t is not None:
+                        if best < 35 and best < 0.75 * second and best_t is not None and best_t not in used:
                             nid[j] = best_t
-                            del self.lost[best_t]
+                            used.add(best_t)
+                            self.lost.pop(best_t, None)
                             self.n_merged += 1
                         else:
                             self.birth_desc[int(nid[j])] = dj
