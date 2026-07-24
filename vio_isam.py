@@ -31,6 +31,7 @@ ap.add_argument("--min_track", type=int, default=8)
 ap.add_argument("--skip", type=int, default=10)
 ap.add_argument("--no_extfix", action="store_true")
 ap.add_argument("--lag", type=float, default=0.0, help="fixed-lag smoother window (s); 0 = full iSAM2")
+ap.add_argument("--ma_anchor", default="", help="old maslam trajectory: add its relative poses as robust-scaffold between-factors (hybrid mode)")
 ap.add_argument("--reacq", action="store_true", help="ORB re-acquisition: merge revisit tracks into lost landmark ids (FIX 5)")
 a = ap.parse_args()
 base = f"{a.data_root}/{a.seq}"
@@ -306,6 +307,30 @@ for _i in range(n):
 print(f"static frames: {is_static.sum()}/{n}", flush=True)
 ZUPT = gtsam.noiseModel.Isotropic.Sigma(3, 0.02)
 
+# ---- hybrid scaffold: MapAnything relative poses from an old maslam run ----
+ma_pairs = {}
+if a.ma_anchor:
+    mtr = np.loadtxt(a.ma_anchor)
+    mtt = mtr[:, 0].copy(); mtt = np.where(mtt > 1e7, mtt / 1e9, mtt)
+    from scipy.spatial.transform import Rotation as _R
+    idxs_m = np.clip(np.searchsorted(ts, mtt), 0, n - 1)
+    prev_k = None
+    for k in range(len(mtt)):
+        fi_ = int(idxs_m[k])
+        if abs(ts[fi_] - mtt[k]) > 0.06:
+            continue
+        if prev_k is not None and fi_ > ma_pairs.get("last", -1):
+            ka, kb = prev_k, k
+            Ta = np.eye(4); Ta[:3, :3] = _R.from_quat(mtr[ka, 4:8]).as_matrix(); Ta[:3, 3] = mtr[ka, 1:4]
+            Tb = np.eye(4); Tb[:3, :3] = _R.from_quat(mtr[kb, 4:8]).as_matrix(); Tb[:3, 3] = mtr[kb, 1:4]
+            rel = np.linalg.inv(Ta) @ Tb
+            ma_pairs[fi_] = (int(idxs_m[ka]), rel)
+            ma_pairs["last"] = fi_
+        prev_k = k
+    ma_pairs.pop("last", None)
+    print(f"hybrid scaffold: {len(ma_pairs)} MapAnything between-factors from {a.ma_anchor}", flush=True)
+MA_SCAFF = gtsam.noiseModel.Diagonal.Sigmas(np.r_[np.deg2rad(8.0) * np.ones(3), 0.25 * np.ones(3)])
+
 t_run = time.time()
 bias_est = b0
 diag_rows = []
@@ -328,6 +353,11 @@ for i in range(1, n):
     if i < 20:
         g.push_back(gtsam.PriorFactorConstantBias(B(i), b0,
             gtsam.noiseModel.Diagonal.Sigmas(np.r_[1.0 * np.ones(3), 0.1 * np.ones(3)])))
+    if i in ma_pairs:
+        ia_, rel_ = ma_pairs[i]
+        if ia_ < i and (a.lag == 0 or ts[i] - ts[ia_] < a.lag - 1.0):
+            g.push_back(gtsam.BetweenFactorPose3(X(ia_), X(i),
+                gtsam.Pose3(gtsam.Rot3(rel_[:3, :3]), gtsam.Point3(*rel_[:3, 3])), MA_SCAFF))
     if is_static[i]:
         g.push_back(gtsam.PriorFactorVector(V(i), np.zeros(3), ZUPT))
     vals.insert(X(i), nav.pose())
