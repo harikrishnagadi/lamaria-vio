@@ -270,12 +270,13 @@ def try_triangulate(tid):
     gf = gtsam.NonlinearFactorGraph()
     vv = gtsam.Values()
     vv.insert(lm_key(tid), pt)
-    if tid in MERGED:
-        # rank-collapse guard for merged landmarks (false merges lose rank)
-        d0_ = float(np.linalg.norm(np.asarray(pt) - np.asarray(
-            est_pose(X(i)).translation())))
-        gf.push_back(gtsam.PriorFactorPoint3(lm_key(tid), pt,
-            gtsam.noiseModel.Isotropic.Sigma(3, max(2.0, 2.0 * d0_))))
+    # weak birth prior on EVERY landmark (sigma 2x depth = negligible info):
+    # guards BOTH merged-landmark rank collapse AND lag-mode orphan landmarks
+    # whose supporting poses marginalize out (l-variable indeterminacy on R_04+)
+    d0_ = float(np.linalg.norm(np.asarray(pt) - np.asarray(
+        est_pose(X(i)).translation())))
+    gf.push_back(gtsam.PriorFactorPoint3(lm_key(tid), pt,
+        gtsam.noiseModel.Isotropic.Sigma(3, max(2.0, 2.0 * d0_))))
     for fi, cam, u_, v_ in seen:
         gf.push_back(gtsam.GenericProjectionFactorCal3_S2(
             gtsam.Point2(u_, v_), PX, X(fi), lm_key(tid), Ks[cam], bps[cam]))
