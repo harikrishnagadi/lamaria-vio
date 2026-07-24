@@ -111,9 +111,11 @@ for fi in range(n):
         continue
     img0 = cv2.imread(paths[0][fi], cv2.IMREAD_GRAYSCALE)
     img1 = cv2.imread(paths[1][fi], cv2.IMREAD_GRAYSCALE)
-    if img1.shape != img0.shape:   # cam1 rectified to 757x569 vs cam0 758x572
-        img1 = cv2.copyMakeBorder(img1, 0, img0.shape[0] - img1.shape[0],
-                                  0, img0.shape[1] - img1.shape[1], cv2.BORDER_CONSTANT, value=0)
+    h1t, w1t = img1.shape[:2]              # true cam1 bounds (per-seq geometry varies)
+    if img1.shape != img0.shape:
+        Ht = max(img0.shape[0], img1.shape[0]); Wt = max(img0.shape[1], img1.shape[1])
+        img0 = cv2.copyMakeBorder(img0, 0, Ht - img0.shape[0], 0, Wt - img0.shape[1], cv2.BORDER_CONSTANT, value=0)
+        img1 = cv2.copyMakeBorder(img1, 0, Ht - img1.shape[0], 0, Wt - img1.shape[1], cv2.BORDER_CONSTANT, value=0)
     p0 = np.array([[u, v] for _, u, v in pl], np.float32).reshape(-1, 1, 2)
     # init cross-LK through the infinite homography (pre-warp the large inter-cam rotation)
     Hinf = K1m @ R10 @ np.linalg.inv(K0m)
@@ -124,7 +126,7 @@ for fi in range(n):
     p0b, st2, _ = cv2.calcOpticalFlowPyrLK(img1, img0, p1, None, **LKS)
     fb = np.linalg.norm(p0b.reshape(-1, 2) - p0.reshape(-1, 2), axis=1)
     p1 = p1.reshape(-1, 2)
-    h1, w1 = 569, 757   # true cam1 bounds (pre-padding)
+    h1, w1 = h1t, w1t
     for k, (tid, u, v) in enumerate(pl):
         if st[k] != 1 or st2[k] != 1 or fb[k] > 0.8:
             continue
