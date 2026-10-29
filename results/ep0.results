@@ -1,0 +1,9 @@
+R_11_5cp: rmse=19.41 median=14.87 p90=38.18 max=39.75
+   first10%=38.99 last10%=12.73 5seg_rmse=[33.6, 17.3, 14.2, 11.4, 11.5]
+   coverage: 42% of est matched, spans 100% of gt; extent ratio est/gt: [0.96 1.08 3.02]
+   VERDICT: UNIFORM-DRIFT
+sequence_1_19: rmse=23.22 median=18.57 p90=39.74 max=46.21
+   first10%=9.73 last10%=19.74 5seg_rmse=[11.4, 17.1, 37.2, 25.6, 15.3]
+   coverage: 41% of est matched, spans 100% of gt; extent ratio est/gt: [1.01 1.04 1.33]
+   VERDICT: UNIFORM-DRIFT
+EP0_DONE

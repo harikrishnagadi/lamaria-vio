@@ -1,0 +1,216 @@
+ROW R_01_easy v4base FAIL real 77.30
+ROW R_01_easy v4base 7.968626 real 122.58
+ROW R_01_easy kf02 8.010658 real 131.96
+ROW R_01_easy kf01 0.611556 real 628.73
+ROW R_03_easy v4base_fixprep 0.390607 real 5040.52
+ROW R_01_easy v4base_fixprep 0.395259 real 6541.34
+ROW R_02_easy v4base_fixprep 0.620813 real 6520.53
+ROW R_05_medium v4base_fixprep 2.496929 real 10434.50
+ROW R_04_medium v4base_fixprep 0.901634 real 11274.26
+ROW R_06_medium v4base_fixprep 2.981530 real 14142.50
+ROW R_07_medium v4base_fixprep 1.284195 real 14263.37
+ROW R_11_5cp v4base_fixprep 63.379612 real 12973.38
+ROW R_09_hard v4base_fixprep 134.220346 real 13515.25
+ROW R_08_hard v4base_fixprep 2.362598 real 19161.98
+ROW R_12_10cp v4base_fixprep 92.554835 real 23412.93
+ROW R_10_hard v4base_fixprep 11.739252 real 26841.38
+ROW R_13_15cp v4base_fixprep 76.674484 real 38262.87
+ROW R_03_easy v4fac 0.136957 real 8662.16
+ROW R_02_easy v4fac 0.852757 real 10976.34
+ROW R_01_easy v4fac 0.473424 real 11633.03
+ROW R_05_medium v4fac 2.209274 real 16031.66
+ROW R_04_medium v4fac 4.972830 real 16956.13
+ROW R_07_medium v4fac 1.345895 real 21558.81
+ROW R_06_medium v4fac 2.480827 real 21631.28
+ROW R_11_5cp v4fac 1.263816 real 23931.46
+ROW R_08_hard v4fac 4.035539 real 33051.38
+ROW R_11_5cp fvio_da3l 13.637620 real 1085.58
+ROW R_09_hard v4fac 2.656243 real 33804.55
+ROW R_11_5cp fvio_da3l_nolc 13.109034 real 766.58
+ROW R_01_easy fvio_da3l 1.950589 real 444.29
+ROW R_11_5cp fvio_da3n_nolc 6.918028 real 1662.25
+ROW R_01_easy v4chol 0.473424 real 434.65
+ROW R_11_5cp v4chol 1.295612 real 1136.34
+ROW R_01_easy okvis2 0.083164 real 74.29
+ROW R_01_easy v4loop 0.183770 real 344.03
+ROW R_01_easy v4best 0.160274 real 160.99
+ROW R_11_5cp v4best 1.243192 real 586.85
+ROW R_11_5cp v4best_noloop 1.231441 real 586.85
+SCORE R_11_5cp v4best 67.51 cp@1m 60
+SCORE R_11_5cp v4best_noloop 67.40 cp@1m 60
+SCORE R_11_5cp v4chol 67.71 cp@1m 60
+SCORE R_11_5cp pgt 72.87 cp@1m 80
+ROW R_12_10cp v4best 13.368174 real 1381.68
+ROW R_12_10cp v4best_noloop 13.365670 real 1381.68
+SCORE R_12_10cp v4best 6.68 cp@1m 0
+SCORE R_12_10cp v4best_noloop 6.68 cp@1m 0
+ROW R_01_easy v4g6 0.241893 parallel
+ROW R_11_5cp v4g6 0.855317 parallel
+ROW R_12_10cp v4g6 12.880597 parallel
+SCORE R_11_5cp v4g6 74.94 cp@1m 80
+SCORE R_12_10cp v4g6 8.59 cp@1m 0
+ROW R_11_5cp v4cal 0.944327 parallel
+SCORE R_11_5cp v4cal 76.32 cp@1m 80
+ROW R_12_10cp v4cal 16.889391 parallel
+ROW R_01_easy v4cal 0.154236 198.87
+SCORE R_12_10cp v4cal 6.59 cp@1m 0
+ROW R_13_15cp v4best 2.462528 parallel
+ROW R_13_15cp v4g6 2.807300 parallel
+SCORE R_13_15cp v4best 45.55 cp@1m 13
+SCORE R_13_15cp v4g6 50.08 cp@1m 33
+ROW R_11_5cp v4rect 1.105304 parallel
+SCORE R_11_5cp v4rect 71.95 cp@1m 80
+ROW R_12_10cp v4rect 14.189326 parallel
+SCORE R_12_10cp v4rect 4.30 cp@1m 0
+ROW R_11_5cp v4rcal 1.087850 parallel
+ROW R_12_10cp v4rcal 13.543983 parallel
+SCORE R_11_5cp v4rcal 74.08 cp@1m 80
+SCORE R_12_10cp v4rcal 6.65 cp@1m 0
+ROW R_12_10cp v4wba 6.564769 window
+ROW R_12_10cp v4wbafirst 5.900135 window
+SCORE R_12_10cp v4wba 22.53 cp@1m 0
+SCORE R_12_10cp v4wbafirst 24.55 cp@1m 0
+ROW R_11_5cp v4wba 1.752726 window
+ROW R_11_5cp v4wbafirst 1.973342 window
+SCORE R_11_5cp v4wba 47.65 cp@1m 0
+SCORE R_11_5cp v4wbafirst 44.64 cp@1m 0
+ROW R_12_10cp v4wbo 4.420254 window
+ROW R_12_10cp v4wboyaw 4.410281 window
+SCORE R_12_10cp v4wbo 27.71 cp@1m 0
+SCORE R_12_10cp v4wboyaw 28.27 cp@1m 0
+ROW R_11_5cp v4win 1.231414 window-frozen
+ROW R_12_10cp v4win 3.832375 window-frozen
+SCORE R_11_5cp v4win 68.54 frozen
+SCORE R_12_10cp v4win 37.01 frozen
+SCORE R_11_5cp v4winlast 71.01 info
+SCORE R_12_10cp v4winlast 36.88 info
+SCORE R_11_5cp v4winyaw 68.52 info
+SCORE R_12_10cp v4winyaw 39.68 info
+ROW R_11_5cp v4wbo 1.194565 window
+SCORE R_11_5cp v4wbo 71.01 cp@1m 80
+ROW R_13_15cp v4rcal 6.560703 parallel
+SCORE R_13_15cp v4rcal 28.16 cp@1m 7
+ROW R_13_15cp v4rcal 6.560703 parallel
+SCORE R_13_15cp v4rcal 28.16 cp@1m 7
+ROW R_11_5cp v4wbc 1.003998 window
+SCORE R_11_5cp v4wbc 72.69 cp@1m 80
+ROW R_12_10cp v4wbc 2.719485 window
+ROW R_12_10cp v4wbcfirst 2.909648 window
+SCORE R_12_10cp v4wbc 40.69 cp@1m ?
+SCORE R_12_10cp v4wbcfirst 37.95 cp@1m ?
+ROW R_11_5cp v4win2 1.212042 window-frozen-v2
+SCORE R_11_5cp v4win2 65.8871 frozen-v2
+ROW R_12_10cp v4win2 2.570357 window-frozen-v2
+SCORE R_12_10cp v4win2 46.1493 frozen-v2
+ROW R_11_5cp v4self 1.367875 parallel
+SCORE R_11_5cp v4self 68.49 cp@1m ?
+ROW R_13_15cp v4wbo 6.045457 window
+SCORE R_13_15cp v4wbo 28.70 cp@1m ?
+ROW R_13_15cp v4win2 6.151664 window-frozen-v2
+SCORE R_13_15cp v4win2 27.9574 frozen-v2
+ROW R_11_5cp v4win3 1.206145 window-frozen-v3
+SCORE R_11_5cp v4win3 66.9665 frozen-v3
+ROW R_12_10cp v4win3 2.547701 window-frozen-v3
+SCORE R_12_10cp v4win3 46.6363 frozen-v3
+ROW R_13_15cp v4win3 5.732314 window-frozen-v3
+SCORE R_13_15cp v4win3 29.3752 frozen-v3
+ROW R_13_15cp v4cal 4.930106
+SCORE R_13_15cp v4cal 31.1248
+ROW R_12_10cp v4self 16.282793
+SCORE R_12_10cp v4self 5.2590
+ROW R_11_5cp v4wbs 1.238444
+SCORE R_11_5cp v4wbs 68.6757
+ROW R_13_15cp v4self 6.295861
+SCORE R_13_15cp v4self 27.6147
+ROW R_13_15cp v4wbbest 3.568802
+SCORE R_13_15cp v4wbbest 36.6928
+ROW R_13_15cp v4wbbestfirst 3.760167
+SCORE R_13_15cp v4wbbestfirst 34.2505
+ROW R_13_15cp v4wbg6 3.789401
+SCORE R_13_15cp v4wbg6 35.6698
+ROW R_13_15cp v4wbg6first 3.973276
+SCORE R_13_15cp v4wbg6first 33.2149
+ROW R_13_15cp v4wbc 2.776284
+SCORE R_13_15cp v4wbc 46.0267
+ROW R_13_15cp v4wbcfirst 2.800229
+SCORE R_13_15cp v4wbcfirst 43.3836
+ROW R_11_5cp v4wbl 1.161560
+SCORE R_11_5cp v4wbl 69.9306
+ROW R_12_10cp v4wbl 2.436417
+SCORE R_12_10cp v4wbl 45.4533
+ROW R_13_15cp v4wbl 6.134257
+SCORE R_13_15cp v4wbl 28.2875
+ROW R_13_15cp v4wblfirst 6.151664
+SCORE R_13_15cp v4wblfirst 27.9574
+ROW R_13_15cp visloc_map 2.380318 visloc-rs-local
+SCORE R_13_15cp visloc_map 45.5024 13.3333  visloc-rs-local
+SCORE R_13_15cp visloc_vio_multicam 44.56
+SCORE R_13_15cp visloc_ba_online 66.35
+SCORE R_13_15cp visloc_ba_final 79.17
+ROW R_11_5cp v4sift 0.952258
+SCORE R_11_5cp v4sift 75.3772
+ROW R_11_5cp v4siftfirst 1.038697
+SCORE R_11_5cp v4siftfirst 73.5769
+ROW R_12_10cp v4sift 2.883051
+SCORE R_12_10cp v4sift 41.0342
+ROW R_12_10cp v4siftfirst 2.918957
+SCORE R_12_10cp v4siftfirst 38.9658
+ROW R_13_15cp v4sift 2.358454
+SCORE R_13_15cp v4sift 52.9901
+ROW R_13_15cp v4siftfirst 2.436282
+SCORE R_13_15cp v4siftfirst 52.0289
+ROW R_12_10cp v4dense 2.536376
+SCORE R_12_10cp v4dense 44.6675
+ROW R_12_10cp v4densefirst 2.509778
+SCORE R_12_10cp v4densefirst 41.8497
+ROW R_11_5cp v4dense 0.940676
+SCORE R_11_5cp v4dense 71.3229
+ROW R_11_5cp v4densefirst 0.856328
+SCORE R_11_5cp v4densefirst 72.0981
+ROW R_13_15cp v4dense 2.102163
+SCORE R_13_15cp v4dense 46.4383
+ROW R_13_15cp v4densefirst 2.180337
+SCORE R_13_15cp v4densefirst 50.0622
+SCORE R_11_5cp visloc_ba_online 91.36
+SCORE R_11_5cp visloc_ba_final 85.79
+SCORE R_12_10cp visloc_ba_online 64.00
+SCORE R_12_10cp visloc_ba_final 66.65
+ROW R_13_15cp v4rs 2.411100 restart.py on rcal base
+SCORE R_13_15cp v4rs 51.6648 40.0
+SCORE R_11_5cp v4ra 74.0786 80.0 reanchor0.5, 0 triggers
+SCORE R_11_5cp v4raw 66.9665 60.0 frozen v3 recheck
+DEV sift windows mean 0.984 (R_04 0.447 R_05 0.606 R_06 2.214 R_07 0.669); +pass 0.907; +pass drop 10 3 0.899 (0.417 0.480 2.101 0.599); ORB v3 1.456
+ROW R_01_easy rectbase 0.153207
+ROW R_01_easy rectv3 0.161620
+ROW R_01_easy rectpass 0.130601
+ROW R_01_easy siftpass 0.042020 (base 0.153 win 0.126)
+ROW R_02_easy siftpass 0.727660 (base 0.928 win 0.736)
+ROW R_03_easy siftpass 0.038157 (base 0.062 win 0.050)
+2026-10-29 FROZEN SIFT pipeline (restart -> SIFT1500 c0.01 windows -> whole-walk pass drop 10 3), CP score:
+R_11_5cp v4sw 70.0639 ; v4sp 70.3647 (recall@1m 80)
+R_12_10cp v4sw 48.2529 ; v4sp 52.2063 (recall@1m 20)
+R_13_15cp v4sw 50.2781 ; v4sp 50.5364 (recall@1m 20) ; ORB restart+windows v4rsw 33.8004
+R_01_easy revisits (frozen SIFT pass -> revisit.py loop-correct -> second pass): pass 0.042020 ; loop-correct 0.033198 ; second pass 0.027919
+2026-10-29 TRACK FIX (window_ba components() dropped each union-find root = every track's first view) + revisits (revisit.py loop-correct + second pass), Sim3 ATE:
+R_01 windows 0.118 pass 0.030 loopcorr 0.026 second 0.0207 | R_04 0.383 0.370 - 0.364 | R_05 0.505 0.409 0.308 0.133 | R_06 2.171 2.049 - 2.037 | R_07 0.625 0.632 - 0.630
+DEV mean (R_04-07): old frozen pass 0.899 ; fixed pass 0.865 ; fixed + revisits second pass 0.791  -> FROZEN (final2.sh)
+2026-10-29 R_08-R_10 are DEVICE B (aria_calibration differs from R_01-07/R_11-13). Factory IMU model from first 50 MB of R_08_hard.vrs -> imu_rect.txt for R_08-10. calib_fit (GT-free, R_08-10 first 180 s, imu_rect): dt +4.59 ms, cam0 0.574 deg, cam1 0.173 deg -> maslam/calib_devB_rect.npy
+R_11_5cp final2 (track fix + revisits): v4sw2 70.2672 ; v4sp2 71.6508 ; v4sr 70.3906 (recall@1m 80 all); 318 loop edges
+R_12_10cp final2: v4sw2 51.2925 ; v4sp2 51.3457 ; v4sr 59.0057 (recall@1m 20/20/30); 932 loop edges, kfs moved 0.96 m median 4.04 max
+R_13_15cp final2: v4sw2 52.8406 ; v4sp2 52.7964 ; v4sr 78.2381 (recall@1m 100); 1551 loop edges, kfs moved 0.85 m median 6.84 max  (visloc-rs final 79.17)
+FINAL2 summary (frozen on dev): R_11 70.39 / R_12 59.01 / R_13 78.24 vs visloc-rs final 85.79 / 66.65 / 79.17
+DEVICE B (imu_rect + calib_devB_rect, hard.sh chain), Sim3 ATE: R_08 base 5.906 pass 0.746 loopcorr 0.767 second 0.652 | R_09 base 4.947 pass 1.208 loopcorr 1.197 second 1.075 | R_10 base 5.110 windows 1.722 pass 2.035 loopcorr 1.715 second 1.607
+R_02/R_03 track-fix rerun: R_02 windows 0.695 pass 0.685 (0 revisits) | R_03 windows 0.046 pass 0.0346 ; rv.sh CAL quoting bug fixed (${CAL---calib ...}), revisit stage rerunning
+R_02/R_03 final (track fix + revisits): R_02 second 0.688 (0 revisits; old 0.728) | R_03 loopcorr 0.0233 second 0.0155 (old 0.038; 236 loop edges)
+2026-10-29 LaMAria paper (arXiv 2509.26639, local copy lamaria_data/paper/) Table 2 = controlled set seq 1-13 = R_01-R_13 (level I R_01-03, II R_04-07, III R_08-10, IV R_11-13), ATE RMSE m; GT = Aria SLAM pseudo-GT (I-III) / dense pseudo-GT (IV).
+Paper best per walk: 0.02 0.16 0.03 0.72 0.80 1.19 2.01 2.83 4.29 7.06 1.04 13.11 6.65
+Ours final (Sim3 ATE): 0.021 0.688 0.0155 0.364 0.133 2.037 0.630 0.652 1.075 1.607 1.054 1.412 0.570  (R_11-13 SE3: 1.268 2.174 1.485)
+2026-10-29 R_02/R_06 diagnosis (GT for diagnosis only): R_02 error = scale drift (30 s length ratio 0.96 -> 1.056, heading fine) on a constant-speed cart; window_ba never matched cam0<->cam1 (no stereo baseline). Added window_ba --stereo PX (same-keyframe cam0-cam1 matches, Sampson gate vs factory epipolar geometry; 44% of ratio-test matches < 1 px). Pass with --stereo 2: R_02 0.685 -> 0.483 (but global Sim3 scale 0.964: stereo biases scale ~3.7%, likely cam0-cam1 rotation error at 13.8 cm baseline), R_06 2.049 -> 2.523 (R_06 error is first-80 s offset + 2.3 deg heading drift, not scale). Dev check R_01/03/04/05/07 running.
+Stereo REJECTED on dev (pass + --stereo 2): R_01 0.030 (=) R_03 0.047 (0.035) R_04 1.442 (0.370) R_05 0.487 (0.409) R_07 1.386 (0.632); dev mean R_04-07 0.865 -> 1.460. Stereo-implied scale varies per walk (0.964-1.009) -> fixed cam0-cam1 extrinsic is wrong by a walk-varying amount. Next: pass with looser (0.01 0.1) / no v4 odo links (hypothesis: odo imports v4 scale drift on R_02).
+2026-10-29 PASS WITHOUT v4 ODO LINKS (window_ba pass, no --odo_sigma; windows unchanged), Sim3 ATE: R_02 0.685 -> 0.119 (loose 0.01 0.1: 0.180) | R_04 0.370 -> 0.199 (0.177) | R_05 0.409 -> 0.238 (0.238) | R_06 2.049 -> 0.862 (1.184) | R_07 0.632 -> 0.385 (0.352). Dev mean 0.865 -> 0.421 (loose 0.488). The 0.02 m/step odo links imported v4's scale drift; SIFT gives ~100 landmarks/kf so the pass no longer needs them.
+No-odo full chain (pass -> revisit -> second pass), Sim3 ATE: R_01 0.0239 / 0.0212 / 0.0191 | R_02 0.119 / - / 0.128 | R_03 0.0432 / 0.0272 / 0.0179 | R_04 0.199 / - / 0.285 | R_05 0.238 / 0.181 / 0.127 | R_06 0.862 / - / 0.817 | R_07 0.385 / - / 0.419. Second pass with 0 revisits should equal the pass but moves R_04 by +0.09 -> solve not converged at --iters 30 without odo? Testing iters 100 on R_04.
+Convergence check R_04: LM converges by tolerance (9/2/7 iters; --iters 100 identical 0.1985). --init velocities came from finite differences of the per-frame output (jumps at keyframe switches): IMU start error 2.15e7 vs 319 converged. Fixed: window_ba --init uses states.npz v (rotated by any loop correction). Result unchanged (R_04 second pass 0.285): the difference comes from re-triangulation + re-dropping >3 px obs (different observation set), i.e. R_04 ATE is sensitive to outlier selection. Rule: second pass only when revisit.py found revisits (rvN.sh). Dev rerun with both running.
+FROZEN 2026-10-29 b (final3.sh): windows unchanged -> pass WITHOUT v4 odo links (velocity init from states.npz) -> revisit.py -> second pass only if revisits. Dev Sim3 ATE: R_01 0.0188 R_02 0.1187 R_03 0.0179 | R_04 0.1985 R_05 0.1269 R_06 0.8615 R_07 0.3848 -> dev mean 0.393 (was 0.865). Running on R_08-R_13.
+FROZEN b on R_08-R_13 (final3.sh): R_08 pass 0.498 final 0.438 | R_09 pass 0.561 final 1.039 | R_10 pass 1.744 final 1.604 | CP: R_11 pass 66.39 final 68.64 (recall@1m 80) | R_12 pass 59.08 final 67.47 (70) | R_13 pass 63.05 final 78.89 (93.3). visloc-rs final 85.79 / 66.65 / 79.17 -> R_12 now ABOVE visloc-rs.
+Scored walks Sim3 ATE (frozen b): R_11 0.868 R_12 0.844 R_13 0.606 (paper best 1.04 / 13.11 / 6.65)
+2026-10-29 LaMAria TEST leaderboard (lamaria.ethz.ch/leaderboard, score short/medium/long/lowlight/moving): Aria SLAM 90.7/78.5/70.9/84.2/55.0 | GroundedSLAM (Vincent Liu, gsi.company, no paper) 80.2/61.6/59.9/67.7/41.9 | RedComet (anonymous) 75.5/65.8/61.3/77.6/53.1 | FPV-SLAM bino (fpvlabs.ai) 77.3/58.8/51.0/64.6/29.6 | visloc-rs (Ryohei Sasaki, code link, no paper; Basalt port VIO + offline batch VI-BA + loop closure; upload 28 Oct 2026) 70.1/56.8/54.1/60.6/30.6 | paper baselines (r) <=27.7 short. No visloc-rs paper/preprint found (repo, GitHub profile, web search).

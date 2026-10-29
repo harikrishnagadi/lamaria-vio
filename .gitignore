@@ -1,0 +1,15 @@
+# data and run outputs stay out of the repo (dataset: lamaria.ethz.ch, CC-BY 4.0)
+okvis2/R_01_easy_aria/
+visloc_run/est/
+visloc_run/slam_*/
+visloc_run/logs_*/
+visloc_run/logs_b/
+*.log
+*.out
+*.pkl
+*.npz
+*.tum
+*.vrs
+*.zip
+__pycache__/
+.DS_Store

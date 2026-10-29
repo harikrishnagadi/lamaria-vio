@@ -1,0 +1,91 @@
+%YAML:1.0
+# OKVIS2 config for LaMAria R_01_easy (Aria SLAM cams, rectified pinhole, factory calib).
+# Derived from config/euroc.yaml. T_SC = Tic from calib_cam*.yaml (T_imu_cam), row-major.
+cameras:
+     - {T_SC:
+        [ 0.98011179, 0.19763547, 0.01791940, 0.01678297,
+          0.06710763,-0.24510714,-0.96717064,-0.10892922,
+         -0.18675505, 0.94913788,-0.25349525, 0.07605584,
+          0.0, 0.0, 0.0, 1.0],
+        image_dimension: [758, 572],
+        distortion_coefficients: [0.0, 0.0, 0.0, 0.0],
+        distortion_type: radialtangential,
+        focal_length: [241.6048925567284, 241.6048925567284],
+        principal_point: [382.4294238671119, 286.5297672809754],
+        camera_type: gray,
+        slam_use: okvis}
+
+     - {T_SC:
+        [ 0.98800011, 0.02566542,-0.15230583,-0.00211448,
+          0.02485836,-0.99966505,-0.00720110,-0.00018129,
+         -0.15243963, 0.00332861,-0.98830718,-0.00635525,
+          0.0, 0.0, 0.0, 1.0],
+        image_dimension: [757, 569],
+        distortion_coefficients: [0.0, 0.0, 0.0, 0.0],
+        distortion_type: radialtangential,
+        focal_length: [241.3272717603338, 241.3272717603338],
+        principal_point: [380.4148899558162, 284.05204413970364],
+        camera_type: gray,
+        slam_use: okvis}
+
+camera_parameters:
+    timestamp_tolerance: 0.005
+    sync_cameras: [0, 1]
+    image_delay: 0.0
+    online_calibration:
+        do_extrinsics: false
+        do_extrinsics_final_ba: false
+        sigma_r: 0.01
+        sigma_alpha: 0.1
+        sigma_r_final_ba: 0.03
+        sigma_alpha_final_ba: 0.3
+
+imu_parameters:
+    use: true
+    a_max: 176.0
+    g_max: 7.8
+    sigma_g_c: 2.0e-4   # gyro noise density [rad/s/sqrt(Hz)]
+    sigma_a_c: 2.0e-3   # accel noise density [m/s^2/sqrt(Hz)]
+    sigma_bg: 0.01
+    sigma_ba: 0.1
+    sigma_gw_c: 1.9e-5  # gyro bias random walk
+    sigma_aw_c: 1.0e-3  # accel bias random walk
+    g: 9.8065
+    g0: [ 0.0, 0.0, 0.0 ]
+    a0: [ 0.0, 0.0, 0.0 ]
+    T_BS:
+        [1.0, 0.0, 0.0, 0.0,
+         0.0, 1.0, 0.0, 0.0,
+         0.0, 0.0, 1.0, 0.0,
+         0.0, 0.0, 0.0, 1.0]
+
+frontend_parameters:
+    detection_threshold: 38.0
+    absolute_threshold: 150.0
+    matching_threshold: 60.0
+    octaves: 0
+    max_num_keypoints: 700
+    keyframe_overlap: 0.60
+    use_cnn: false
+    parallelise_detection: true
+    num_matching_threads: 4
+
+estimator_parameters:
+    num_keyframes: 5
+    num_loop_closure_frames: 3
+    num_imu_frames: 3
+    do_loop_closures: true
+    do_final_ba: false
+    enforce_realtime: false
+    realtime_min_iterations: 3
+    realtime_max_iterations: 10
+    realtime_time_limit: 0.035
+    realtime_num_threads: 3
+    full_graph_iterations: 15
+    full_graph_num_threads: 3
+    p_dbow: 0.4
+    drift_percentage_heuristic: 1.35
+
+output_parameters:
+    display_matches: false
+    display_overhead: false

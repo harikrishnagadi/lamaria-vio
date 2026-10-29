@@ -1,0 +1,62 @@
+# LaMAria (rectified SLAM cam0, made by to_fvio.py): python -m foundation_vio.run --config <this> --sequence R_11
+# 20 Hz grayscale-in-RGB pinhole frames; stride 4 = 5 Hz as in the paper
+sequence:
+  dataset_type: 'default'
+  img_stride: 4
+
+imu:
+  use_imu: True
+  bias_prior_sigmas: [0.01, 0.01, 0.01, 1.0e-6, 1.0e-6, 1.0e-6]   # B(0) prior: accel [m/s^2], gyro [rad/s]
+  vi_init:
+    first_pose_rp_sigma: 0.02   # X(0) roll/pitch prior [rad]; yaw and position are pinned
+    scale_sigma: 0.2   # prior on log S(0)
+
+model:
+  use_model: 'DepthAnything3'   # or 'VGGTOmega'
+  model_id: 'depth-anything/DA3NESTED-GIANT-LARGE-1.1'   # e.g. 'depth-anything/DA3-LARGE-1.1' for less VRAM
+  batch_size: 10
+  batch_overlap: 1
+  export_conf_percentile: 25   # export only: drop the lowest 25 % of confidences per submap
+  export_max_range: 5.0   # export only: drop points farther than 5 m from their camera
+  filter_distance: False   # True drops points beyond 5x the batch baseline
+
+loop_closure:
+  enabled: True   # False: odometry only (no loop closures); the run writes that trajectory instead
+  similarity_thres: 0.80   # SALAD descriptor distance below which two frames are a candidate
+  min_submap_gap: 5   # the current submap and the 4 before it are never candidates
+  max_per_batch: 8
+
+std:   # factor sigmas: scale-scale (log), model relative pose [m, deg], loop closure
+  scale: 0.01
+  custom_trans: 0.01
+  custom_rot: 4
+  lc_trans: 0.1
+  lc_rot: 10
+  lc_scale: 0.1
+
+logging:
+  logging_level: 'INFO'
+
+files:   # relative to <dataset_dir>/<sequence_name>
+  dataset_dir: '~/paper/lamaria_data/fvio'
+  image_dir: 'images/cam0'
+  imu_file: 'imu.csv'
+  intrinsics_file: 'kalibr_imucam_chain.yaml'   # cam0.intrinsics: already a pinhole
+  extrinsics_file: 'kalibr_imucam_chain.yaml'
+  camera_key: 'cam0'
+  imu_params_file: 'kalibr_imu_chain.yaml'
+
+sequences:   # --sequence R_11_5cp etc.
+  R_01_easy: {sequence.sequence_name: R_01_easy}
+  R_02_easy: {sequence.sequence_name: R_02_easy}
+  R_03_easy: {sequence.sequence_name: R_03_easy}
+  R_04_medium: {sequence.sequence_name: R_04_medium}
+  R_05_medium: {sequence.sequence_name: R_05_medium}
+  R_06_medium: {sequence.sequence_name: R_06_medium}
+  R_07_medium: {sequence.sequence_name: R_07_medium}
+  R_08_hard: {sequence.sequence_name: R_08_hard}
+  R_09_hard: {sequence.sequence_name: R_09_hard}
+  R_10_hard: {sequence.sequence_name: R_10_hard}
+  R_11_5cp: {sequence.sequence_name: R_11_5cp}
+  R_12_10cp: {sequence.sequence_name: R_12_10cp}
+  R_13_15cp: {sequence.sequence_name: R_13_15cp}
