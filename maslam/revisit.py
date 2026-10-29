@@ -14,6 +14,8 @@ Writes <out> (corrected trajectory, the next pass's --init) and <out>.revisits.n
 usage: python revisit.py <run>.txt R_01_easy <pass>.txt --calib calib_devA_rect.npy --out <pass>.txt.rv.loop
 """
 import argparse
+import multiprocessing as mp
+import os
 import pickle
 
 import cv2
@@ -39,6 +41,7 @@ ap.add_argument("--step", type=int, default=2, help="candidate keyframe stride")
 ap.add_argument("--min_inliers", type=int, default=25, help="essential-matrix inliers to accept a pair")
 ap.add_argument("--max_rot", type=float, default=10.0, help="largest disagreement with the pass's rotation (deg)")
 ap.add_argument("--pnp_inliers", type=int, default=15)
+ap.add_argument("--jobs", type=int, default=os.cpu_count(), help="processes for the pair checks (the result does not depend on it)")
 ap.add_argument("--gate", type=float, nargs=3, default=[0.3, 0.01, 2.0], metavar=("BASE", "RATE", "MAX_ROT"))
 a = ap.parse_args()
 inv = np.linalg.inv
@@ -69,31 +72,43 @@ tasks = [(int(ks[i]), ca, int(ks[j]), cb) for i, j in zip(ia, ib) for ca in (0, 
          if Twc[ks[i], ca][:3, 2] @ Twc[ks[j], cb][:3, 2] >= cos_max]
 print(f"{len(ia)} revisit keyframe pairs, {len(tasks)} image pairs to verify", flush=True)
 bf = cv2.BFMatcher(cv2.NORM_L2)
-pairs, matches, by_rot = [], [], 0
-for ka, ca, kb, cb in tasks:
+
+
+def verify(task):
+    """one image pair: its mutual ratio-test matches if an essential matrix keeps enough of them and agrees with the
+    pass's relative rotation; None if too few, "rot" if the rotation disagrees"""
+    ka, ca, kb, cb = task
     fa, fb = feats[ka][ca], feats[kb][cb]
     if min(len(fa["qdesc"]), len(fb["qdesc"])) < a.min_inliers:
-        continue
+        return None
     best_a = np.full(len(fb["qdesc"]), -1)
     for m in bf.match(fb["qdesc"], fa["qdesc"]):
         best_a[m.queryIdx] = m.trainIdx
     m = np.array([(i, m0.trainIdx) for i, (m0, m1) in enumerate(bf.knnMatch(fa["qdesc"], fb["qdesc"], k=2))
                   if m0.distance < 0.8 * m1.distance and m0.distance < 300 and best_a[m0.trainIdx] == i], int).reshape(-1, 2)
     if len(m) < a.min_inliers:
-        continue
+        return None
     pa = cv2.undistortPoints(fa["qpts"][m[:, 0]][:, None].astype(np.float64), Ks[ca], None)[:, 0]
     pb = cv2.undistortPoints(fb["qpts"][m[:, 1]][:, None].astype(np.float64), Ks[cb], None)[:, 0]
     E, mask = cv2.findEssentialMat(pa, pb, np.eye(3), cv2.RANSAC, 0.999, 1.0 / Ks[cb][0, 0])
     if E is None or mask is None or E.shape != (3, 3) or mask.sum() < a.min_inliers:
-        continue
+        return None
     mask = mask.ravel().astype(bool)
     _, R_est, _, _ = cv2.recoverPose(E, pa[mask], pb[mask], np.eye(3))
     R_ba = Twc[kb, cb][:3, :3].T @ Twc[ka, ca][:3, :3]
     if np.degrees(np.arccos(np.clip((np.trace(R_est.T @ R_ba) - 1) / 2, -1, 1))) > a.max_rot:
-        by_rot += 1
-        continue
-    pairs += [(ka, ca, kb, cb)] * int(mask.sum())
-    matches.append(m[mask])
+        return "rot"
+    return m[mask]
+
+
+pairs, matches, by_rot = [], [], 0
+with mp.get_context("fork").Pool(a.jobs) as pool:
+    for task, res in zip(tasks, pool.imap(verify, tasks, chunksize=16)):   # merged in the serial order
+        if isinstance(res, str):
+            by_rot += 1
+        elif res is not None:
+            pairs += [task] * len(res)
+            matches.append(res)
 pairs = np.array(pairs, int).reshape(-1, 4)
 matches = np.concatenate(matches) if matches else np.zeros((0, 2), int)
 np.savez(a.out + ".revisits.npz", pairs=pairs, matches=matches)
