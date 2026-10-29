@@ -1,0 +1,16 @@
+PIX2_ATE R_01 Sim3=6.361573
+IT3A_DONE
+ANCH2_ATE R_09_hard Sim3=32.621674 anchors=2 skips_planar=4
+ANCH2_ATE R_10_hard Sim3=33.901035 anchors=1 skips_planar=0
+ANCH3_ATE R_09_hard Sim3=29.276671 anchors=1 abstained=0
+ANCH2_ATE R_13_15cp Sim3=31.399765 anchors=2 skips_planar=1
+IT3B_DONE
+ANCH3_ATE R_10_hard Sim3=33.861243 anchors=1 abstained=0
+IT5_DONE
+ANCH4_ATE R_09_hard Sim3=24.173867 anchors=0 verdict=
+ANCH4_ATE R_10_hard Sim3=26.904527 anchors=0 verdict=
+ANCH4_ATE R_04_medium Sim3=15.336482 anchors=0 verdict=
+ANCH4_ATE R_13_15cp Sim3=31.594539 anchors=0 verdict=safe-abstain
+IT6_DONE
+LA_ATE R_13 Sim3=31.831312 loops=1 anchors=0
+IT7_DONE

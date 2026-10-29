@@ -1,0 +1,391 @@
+"""Online visual-inertial windows over v4's keyframes: settle the slowly wandering gyro bias that the 4 s smoother cannot.
+
+After the factory IMU model, the gyro bias still wanders by ~2-4e-3 rad/s over minutes; inside v4's 4 s window that is a
+fraction of a degree, invisible, so the heading drifts (R_12: ~27 deg over 17 min). visloc-rs's answer, reproduced here:
+every `--every` s, solve the last `--span` s of 2 Hz keyframes with IMU factors between them and ORB features matched
+across the whole window (up to 128 s apart, verified by an essential matrix so the drifting odometry cannot pick them).
+Each window sees no later data and starts from the previous one; its first keyframe is held at the previous estimate.
+Input: the loop-closure keyframe database (`<run>.txt.loopdb.pkl`) and the per-frame odometry (`<run>.txt.odo`).
+usage: python window_ba.py <run>.txt R_12_10cp --imu_rect --calib calib_devA_rect.npy --out out.txt
+"""
+import argparse
+import os
+import pickle
+import time
+
+import cv2
+import gtsam
+import numpy as np
+import yaml
+from scipy.spatial.transform import Rotation as Rot
+from gtsam.symbol_shorthand import B, L, V, X
+
+from imu import DEFAULT_NOISE, IMUHandler
+
+ap = argparse.ArgumentParser()
+ap.add_argument("run", help="v4 output .txt with .loopdb.pkl and .odo beside it")
+ap.add_argument("seq")
+ap.add_argument("--out", required=True)
+ap.add_argument("--data_root", default="/Users/hari/paper/lamaria_data/training")
+ap.add_argument("--imu_rect", action="store_true")
+ap.add_argument("--calib")
+ap.add_argument("--span", type=float, default=240.0)
+ap.add_argument("--every", type=float, default=30.0)
+ap.add_argument("--offsets", type=int, nargs="+", default=[1, 2, 4, 8, 16, 32, 64, 128, 256], help="keyframe gaps matched")
+ap.add_argument("--iters", type=int, default=15)
+ap.add_argument("--odo_sigma", type=float, nargs=2, default=None, metavar=("ROT", "TRANS"),
+                help="v4 relative motion between consecutive keyframes as a soft factor (rad, m per 0.5 s step)")
+ap.add_argument("--tri_px", type=float, default=4.0, help="triangulation gate: max reprojection error with the current poses")
+ap.add_argument("--px", type=float, default=1.0, help="pixel noise of a keypoint")
+ap.add_argument("--warmup", type=float, default=0.0, help="seconds after the start with a 10x looser gyro bias random walk (device warming up)")
+ap.add_argument("--loop_rot_sigma", type=float, default=None, help="--loops_inplace: loop rotation sigma (rad); loose = translation only")
+ap.add_argument("--loops_inplace", action="store_true", help="close v4's stored loops (loopdb) over the window trajectory with LoopCloser's pose graph, in place (all outputs)")
+ap.add_argument("--loops", action="store_true", help="re-apply v4's accepted loops (loopdb) as a pose graph over the window poses")
+ap.add_argument("--init", help="pass mode: start every keyframe from this trajectory (.txt, ns), e.g. the windows' output, "
+                "with velocity and bias from its run's .states.npz when present")
+ap.add_argument("--drop", type=float, nargs="*", default=[], help="after the first solve, drop observations further off than "
+                "each of these px in turn and solve again (visloc-rs: 10 then 3)")
+ap.add_argument("--band", type=int, default=0, help="a landmark keeps only observations within this many keyframes of its first (0 = all)")
+ap.add_argument("--sift", type=int, default=0, help="SIFT features per keyframe image instead of the loop closer's ORB (visloc-rs: 1500); 0 = ORB")
+ap.add_argument("--contrast", type=float, default=0.04, help="SIFT contrast threshold (OpenCV default 0.04; visloc-rs 0.01)")
+ap.add_argument("--min_obs", type=int, default=3, help="shortest track kept (views)")
+ap.add_argument("--max_lm", type=int, default=150, help="new landmarks per keyframe (subsampled tracks)")
+ap.add_argument("--stereo", type=float, default=0, help="also match cam0 with cam1 in each keyframe, kept within this many px "
+                "of the factory epipolar line (0 = off): the 2-camera baseline gives the solve metric scale without acceleration")
+ap.add_argument("--revisits", help="second pass: revisit matches (revisit.py's .revisits.npz) join the tracks; start it "
+                "from revisit.py's loop-corrected trajectory (--init), or the revisit observations fail the checks")
+a = ap.parse_args()
+
+db = pickle.load(open(a.run + ".loopdb.pkl", "rb"))
+kfs = db["kfs"]
+n = len(kfs)
+base = f"{a.data_root}/{a.seq}"
+cal = np.load(a.calib) if a.calib else np.zeros(7)
+Ks, Tbc = {}, {}
+for c in (0, 1):
+    y = yaml.safe_load(open(f"{base}/calib_cam{c}.yaml"))
+    fx, fy, cx, cy = y["calibration"][:4]
+    Ks[c] = np.array([[fx, 0, cx], [0, fy, cy], [0, 0, 1.0]])
+    T = np.array(y["Tic"], float)
+    Rd = cv2.Rodrigues(np.deg2rad(cal[1 + 3 * c: 4 + 3 * c]))[0]
+    Tbc[c] = np.block([[Rd @ T[:3, :3], (Rd @ T[:3, 3])[:, None]], [np.zeros((1, 3)), np.ones((1, 1))]])
+imu = IMUHandler(f"{base}/imu_rect.txt" if a.imu_rect else f"{base}/imu.txt", noise=DEFAULT_NOISE)
+imu.t = imu.t - cal[0] * 1e-3
+# shortcut: a step from 10x to 1x at --warmup s, not visloc-rs's decay; upgrade if warm-up helps on the dev walks
+imu_warm = IMUHandler(f"{base}/imu_rect.txt" if a.imu_rect else f"{base}/imu.txt", noise=DEFAULT_NOISE[:3] + (10 * DEFAULT_NOISE[3],))
+imu_warm.t = imu.t
+inv = np.linalg.inv
+
+# ---- SIFT on each keyframe's two images (cached next to the run; from window_sift.py) ----
+if a.sift:
+    fcache = a.run + f".sift{a.sift}c{a.contrast}.pkl"
+    try:
+        feats = pickle.load(open(fcache, "rb"))
+    except FileNotFoundError:
+        t0 = time.time()
+        sift = cv2.SIFT_create(a.sift, contrastThreshold=a.contrast)
+        names = {c: np.loadtxt(f"{base}/camstamp_cam{c}.txt", dtype=str)[10:] for c in (0, 1)}   # v4's frame list (it skips the first 10)
+        feats = []
+        for k in kfs:
+            f = {}
+            for c in (0, 1):
+                assert abs(float(names[c][k["i"], 0]) - k["t"]) < 0.02, "keyframe index does not match the image list"
+                kp, d = sift.detectAndCompute(cv2.imread(f"{base}/{a.seq}/aria/cam{c}/data/{names[c][k['i'], 1]}", cv2.IMREAD_GRAYSCALE), None)
+                f[c] = dict(qpts=np.float32([p.pt for p in kp]), qdesc=d if d is not None else np.zeros((0, 128), np.float32))
+            feats.append(f)
+        pickle.dump(feats, open(fcache, "wb"))
+        print(f"SIFT: {np.mean([len(f[0]['qpts']) for f in feats]):.0f} per image, {time.time() - t0:.0f}s", flush=True)
+    for k, f in zip(kfs, feats):
+        k["v"] = f
+
+# ---- matches across keyframes, verified by an essential matrix (independent of the odometry) ----
+t0 = time.time()
+bf = cv2.BFMatcher(cv2.NORM_L2 if a.sift else cv2.NORM_HAMMING)
+parent = {}
+
+
+def find(x):
+    while parent.get(x, x) != x:
+        parent[x] = parent.get(parent[x], parent[x])
+        x = parent[x]
+    return x
+
+
+def union(p, q):
+    rp, rq = find(p), find(q)
+    if rp != rq:
+        parent[max(rp, rq)] = min(rp, rq)
+
+
+def components():
+    """tracks: connected components of the match graph with >= min_obs views, none seeing the same image twice"""
+    groups = {}
+    for node in set(parent) | set(parent.values()):   # a set's root has no entry of its own, only its children do
+        groups.setdefault(find(node), []).append(node)
+    return [sorted(v) for v in groups.values() if len(v) >= a.min_obs and len({(k, c) for k, c, _ in v}) == len(v)]
+
+
+cache = a.run + (f".sift{a.sift}c{a.contrast}m{a.min_obs}" if a.sift else "") + f".tracks{'_'.join(map(str, a.offsets))}" \
+    + (f"s{a.stereo:g}" if a.stereo else "") + ".r.pkl"   # depends only on the run, features, offsets and stereo; .r: with each set's root
+T01 = inv(Tbc[0]) @ Tbc[1]   # cam1 -> cam0: X0 = R X1 + t
+E01 = np.cross(np.eye(3), T01[:3, 3]) @ T01[:3, :3]   # [t]x R: x0^T E x1 = 0 in normalised coordinates
+try:
+    tracks, n_pairs = pickle.load(open(cache, "rb"))
+except FileNotFoundError:
+    n_pairs = n_stereo = 0
+    for j in range(n):
+        for d in a.offsets:
+            i = j - d
+            if i < 0:
+                break
+            for c in (0, 1):
+                vi, vj = kfs[i]["v"].get(c), kfs[j]["v"].get(c)
+                if vi is None or vj is None or len(vi["qdesc"]) < 20 or len(vj["qdesc"]) < 20:
+                    continue
+                good = [m for m, m2 in (p for p in bf.knnMatch(vj["qdesc"], vi["qdesc"], k=2) if len(p) == 2)
+                        if m.distance < 0.8 * m2.distance]
+                if len(good) < 15:
+                    continue
+                pj = np.float64([vj["qpts"][m.queryIdx] for m in good]); pi = np.float64([vi["qpts"][m.trainIdx] for m in good])
+                E, inl = cv2.findEssentialMat(pi, pj, Ks[c], cv2.RANSAC, 0.999, 1.0)
+                if E is None or inl is None or inl.sum() < 15:
+                    continue
+                for m, ok in zip(good, inl.ravel()):
+                    if ok:
+                        union((i, c, m.trainIdx), (j, c, m.queryIdx))
+                n_pairs += 1
+        v0, v1 = kfs[j]["v"].get(0), kfs[j]["v"].get(1)
+        if a.stereo and v0 is not None and v1 is not None and len(v0["qdesc"]) >= 20 and len(v1["qdesc"]) >= 20:
+            good = [m for m, m2 in (p for p in bf.knnMatch(v0["qdesc"], v1["qdesc"], k=2) if len(p) == 2)
+                    if m.distance < 0.8 * m2.distance]
+            if good:
+                x0 = np.c_[np.float64([v0["qpts"][m.queryIdx] for m in good]), np.ones(len(good))] @ inv(Ks[0]).T
+                x1 = np.c_[np.float64([v1["qpts"][m.trainIdx] for m in good]), np.ones(len(good))] @ inv(Ks[1]).T
+                l0, l1 = x1 @ E01.T, x0 @ E01   # epipolar lines in image 0 and image 1
+                r = np.einsum("ij,ij->i", x0, l0)
+                sampson = r ** 2 / (l0[:, 0] ** 2 + l0[:, 1] ** 2 + l1[:, 0] ** 2 + l1[:, 1] ** 2)
+                for m, ok in zip(good, np.sqrt(sampson) * Ks[0][0, 0] < a.stereo):
+                    if ok:
+                        union((j, 0, m.queryIdx), (j, 1, m.trainIdx))
+                        n_stereo += 1
+    tracks = components()
+    print(f"stereo: {n_stereo} cam0-cam1 matches", flush=True)
+    pickle.dump((tracks, n_pairs), open(cache, "wb"))
+if a.revisits:
+    rv = np.load(a.revisits)
+    parent = {}
+    for tr in tracks:
+        for o in tr[1:]:
+            union(tr[0], o)
+    for (ka, ca, kb, cb), (fa, fb) in zip(rv["pairs"].tolist(), rv["matches"].tolist()):
+        union((ka, ca, fa), (kb, cb, fb))
+    n_before, tracks = len(tracks), components()
+    print(f"revisits: {len(rv['matches'])} matches; {n_before} tracks -> {len(tracks)}", flush=True)
+by_kf = {}
+for ti, tr in enumerate(tracks):
+    by_kf.setdefault(tr[0][0], []).append(ti)
+rng = np.random.default_rng(0)
+keep = set()
+for k, ts_ in by_kf.items():   # cap new landmarks per keyframe, preferring long tracks
+    ts_ = sorted(ts_, key=lambda ti: -len(tracks[ti]))
+    keep.update(ts_[:a.max_lm])
+print(f"matching: {n_pairs} verified pairs, {len(tracks)} tracks, {len(keep)} kept, {time.time() - t0:.0f}s", flush=True)
+
+# ---- windows ----
+NOISE_PX = gtsam.noiseModel.Robust.Create(gtsam.noiseModel.mEstimator.Huber.Create(1.345), gtsam.noiseModel.Isotropic.Sigma(2, a.px))
+gK = {c: gtsam.Cal3_S2(Ks[c][0, 0], Ks[c][1, 1], 0.0, Ks[c][0, 2], Ks[c][1, 2]) for c in (0, 1)}
+gB = {c: gtsam.Pose3(Tbc[c]) for c in (0, 1)}
+kt = np.array([k["t"] for k in kfs])
+odo = {k: kfs[k]["T"] for k in range(n)}
+est_T = {}                     # latest estimate per keyframe
+est_v, est_b = {}, {}
+first_T = {}                   # estimate from the first window that solved it (<= `every` s after the keyframe)
+
+
+def init_from(k_ref, k):
+    """Odometry of k carried on the reference keyframe's correction."""
+    return est_T[k_ref] @ inv(odo[k_ref]) @ odo[k]
+
+
+def triangulate(obs, T):
+    A = []
+    for k, c, f in obs:
+        Tcw = inv(T[k] @ Tbc[c]); P = Ks[c] @ Tcw[:3]
+        u, v = kfs[k]["v"][c]["qpts"][f]
+        A += [u * P[2] - P[0], v * P[2] - P[1]]
+    _, _, Vt = np.linalg.svd(np.array(A)); Xh = Vt[-1]
+    if abs(Xh[3]) < 1e-9:
+        return None
+    Xw = Xh[:3] / Xh[3]
+    for k, c, f in obs:                       # in front of every camera and reprojecting within tri_px
+        Tcw = inv(T[k] @ Tbc[c]); pc = Tcw[:3, :3] @ Xw + Tcw[:3, 3]
+        if pc[2] < 0.3 or pc[2] > 150:
+            return None
+        uv = (Ks[c] @ pc)[:2] / pc[2]
+        if np.linalg.norm(uv - kfs[k]["v"][c]["qpts"][f]) > a.tri_px:
+            return None
+    return Xw
+
+
+if a.init:   # batch pass after the recording (visloc-rs lamaria_batch_ba.py): one solve from a finished trajectory
+    tr = np.loadtxt(a.init)
+    tt = tr[:, 0] / 1e9
+    j = np.clip(np.searchsorted(tt, kt), 1, len(tt) - 2)
+    st = np.load(a.init.split(".txt")[0] + ".txt.states.npz") if a.init.endswith((".first.loop", ".first", ".loop")) else None
+    for k in range(n):
+        Tk = np.eye(4); Tk[:3, :3] = Rot.from_quat(tr[j[k], 4:8]).as_matrix(); Tk[:3, 3] = tr[j[k], 1:4]
+        est_T[k] = Tk
+        if st is not None:   # the solved velocity, turned by any loop correction since (rv.loop); finite differences of
+            est_v[k] = Tk[:3, :3] @ st["T"][k][:3, :3].T @ st["v"][k]   # the per-frame output jump at keyframe switches
+        else:
+            est_v[k] = (tr[j[k] + 1, 1:4] - tr[j[k] - 1, 1:4]) / (tt[j[k] + 1] - tt[j[k] - 1])
+        est_b[k] = gtsam.imuBias.ConstantBias(st["b"][k, :3], st["b"][k, 3:]) if st is not None else gtsam.imuBias.ConstantBias()
+    print(f"pass from {a.init}{' with its states' if st is not None else ''}", flush=True)
+t_run = time.time()
+w_end = kt[-1] if a.span <= 0 else kt[0] + a.every   # span 0: one window over the whole walk
+n_win = 0
+while True:
+    last = int(np.searchsorted(kt, w_end, side="right")) - 1
+    first = 0 if a.span <= 0 else int(np.searchsorted(kt, w_end - a.span))
+    ks = list(range(first, last + 1))
+    # initial values: solved keyframes keep their estimate, new ones ride on the newest solved one
+    solved = [k for k in ks if k in est_T]
+    for k in ks:
+        if k not in est_T:
+            ref = max([s for s in solved if s < k], default=None)
+            if ref is None:
+                est_T[k] = odo[k]
+                est_v[k] = np.zeros(3) if k == 0 else (odo[k][:3, 3] - odo[k - 1][:3, 3]) / max(kt[k] - kt[k - 1], 1e-3)
+                est_b[k] = gtsam.imuBias.ConstantBias()
+            else:
+                est_T[k] = init_from(ref, k)
+                Rc = est_T[ref][:3, :3] @ odo[ref][:3, :3].T
+                est_v[k] = Rc @ ((odo[k][:3, 3] - odo[k - 1][:3, 3]) / max(kt[k] - kt[k - 1], 1e-3))
+                est_b[k] = est_b[ref]
+            solved.append(k)
+    kset = set(ks)
+    lm_obs, lm_X = {}, {}   # landmark -> observations used, initial point
+    for ti in keep:
+        obs = [o for o in tracks[ti] if o[0] in kset and (not a.band or o[0] - tracks[ti][0][0] <= a.band)]
+        if len(obs) < a.min_obs:
+            continue
+        Xw = triangulate(obs, est_T)
+        if Xw is not None:
+            lm_obs[ti], lm_X[ti] = obs, Xw
+    r = None
+    for thr in [None] + a.drop:   # --drop: between solves, drop observations further off than thr px (visloc-rs's pass)
+        if thr is not None and r is not None:
+            n_drop = 0
+            for ti in list(lm_obs):
+                Xw = r.atPoint3(L(ti))
+                ok = []
+                for k, c, f in lm_obs[ti]:
+                    try:
+                        uv = gtsam.PinholeCameraCal3_S2(r.atPose3(X(k)).compose(gB[c]), gK[c]).project(Xw)
+                        good = np.linalg.norm(np.asarray(uv) - kfs[k]["v"][c]["qpts"][f]) <= thr
+                    except Exception:   # behind the camera (cheirality)
+                        good = False
+                    ok += [(k, c, f)] if good else []
+                n_drop += len(lm_obs[ti]) - len(ok)
+                if len(ok) < 2:
+                    del lm_obs[ti]
+                else:
+                    lm_obs[ti], lm_X[ti] = ok, np.asarray(Xw)
+            print(f"  dropped {n_drop} observations over {thr} px; {len(lm_obs)} landmarks left", flush=True)
+        g, vals = gtsam.NonlinearFactorGraph(), gtsam.Values()
+        k0 = ks[0]
+        g.add(gtsam.PriorFactorPose3(X(k0), gtsam.Pose3(est_T[k0]), gtsam.noiseModel.Isotropic.Sigma(6, 1e-4)))
+        g.add(gtsam.PriorFactorVector(V(k0), est_v[k0], gtsam.noiseModel.Isotropic.Sigma(3, 0.1)))
+        g.add(gtsam.PriorFactorConstantBias(B(k0), est_b[k0],
+                                            gtsam.noiseModel.Diagonal.Sigmas(np.r_[0.05 * np.ones(3), 0.005 * np.ones(3)])))
+        for k in ks:
+            vals.insert(X(k), gtsam.Pose3(est_T[k])); vals.insert(V(k), est_v[k]); vals.insert(B(k), est_b[k])
+            if k > k0:
+                pim = (imu_warm if kt[k] - kt[0] < a.warmup else imu).preintegrate(kt[k - 1], kt[k], est_b[k - 1])
+                g.add(gtsam.CombinedImuFactor(X(k - 1), V(k - 1), X(k), V(k), B(k - 1), B(k), pim))
+                if a.odo_sigma:   # v4's dense short-term tracking: local shape and scale; loose in rotation so its drift can be undone
+                    g.add(gtsam.BetweenFactorPose3(X(k - 1), X(k), gtsam.Pose3(inv(odo[k - 1]) @ odo[k]),
+                                                   gtsam.noiseModel.Diagonal.Sigmas(np.r_[a.odo_sigma[0] * np.ones(3), a.odo_sigma[1] * np.ones(3)])))
+        for ti, obs in lm_obs.items():
+            for k, c, f in obs:
+                g.add(gtsam.GenericProjectionFactorCal3_S2(gtsam.Point2(*kfs[k]["v"][c]["qpts"][f]), NOISE_PX,
+                                                           X(k), L(ti), gK[c], gB[c]))
+            vals.insert(L(ti), gtsam.Point3(*lm_X[ti]))
+        n_lm = len(lm_obs)
+        p = gtsam.LevenbergMarquardtParams(); p.setMaxIterations(a.iters)
+        try:
+            opt = gtsam.LevenbergMarquardtOptimizer(g, vals, p)
+            if os.environ.get("WBA_ERRS"):   # diagnosis: starting error by factor type
+                errs = {}
+                for fi in range(g.size()):
+                    f = g.at(fi); errs[type(f).__name__] = errs.get(type(f).__name__, 0) + f.error(vals)
+                print("  start error by factor:", {k_: f"{v_:.3g}" for k_, v_ in errs.items()}, flush=True)
+            e0, r = g.error(vals), opt.optimize()
+            if a.span <= 0:
+                print(f"  solve: error {e0:.4g} -> {opt.error():.4g} in {opt.iterations()} of {a.iters} iterations", flush=True)
+            for k in ks:
+                est_T[k] = r.atPose3(X(k)).matrix(); est_v[k] = r.atVector(V(k)); est_b[k] = r.atConstantBias(B(k))
+        except RuntimeError as e:
+            print(f"  window at {w_end - kt[0]:.0f}s failed: {e}", flush=True)
+            r = None
+            break
+    for k in ks:
+        first_T.setdefault(k, est_T[k])
+    n_win += 1
+    bg, ba = np.asarray(est_b[last].gyroscope()), np.asarray(est_b[last].accelerometer())
+    print(f"window {n_win} t={w_end - kt[0]:.0f}s kfs {len(ks)} lm {n_lm} gyro bias {np.round(bg * 1e4, 1)}e-4 accel bias {np.round(ba, 3)} "
+          f"({time.time() - t_run:.0f}s)", flush=True)
+    if last >= n - 1:
+        break
+    w_end += a.every
+
+np.savez(a.out + ".states.npz", t=kt, T=np.array([est_T[k] for k in range(n)]), v=np.array([est_v[k] for k in range(n)]),
+         b=np.array([np.r_[est_b[k].accelerometer(), est_b[k].gyroscope()] for k in range(n)]))   # last window's states, for --init
+if a.span <= 0 and r is not None:   # the pass's landmarks: 3D points for revisit.py's PnP
+    obs = [o for ti in lm_obs for o in lm_obs[ti]]
+    np.savez(a.out + ".lms.npz", obs=np.array(obs, int).reshape(-1, 3),
+             X=np.array([r.atPoint3(L(ti)) for ti in lm_obs for _ in lm_obs[ti]]).reshape(-1, 3))
+# ---- per-frame output, each frame riding on its keyframe ----
+if a.loops_inplace and db["loops"]:   # windows start from pre-loop odometry, so v4's revisit corrections would be lost
+    from loop_closure import LoopCloser  # noqa: E402
+    for E in (est_T, first_T):
+        lc = LoopCloser({}, {})
+        if a.loop_rot_sigma:   # PnP loop rotations can be degrees off; the windows already fix heading
+            import loop_closure  # noqa: E402
+            loop_closure.LOOP = gtsam.noiseModel.Diagonal.Sigmas(np.r_[a.loop_rot_sigma * np.ones(3), 0.02 * np.ones(3)])
+        lc.kfs, lc.loops = [dict(i=k["i"], T=E[ki]) for ki, k in enumerate(kfs)], list(db["loops"])
+        C = lc.optimise()
+        print(f"loops: {len(lc.loops)} kept, {lc.stats['outliers_dropped']} dropped", flush=True)
+        E.update(C)
+odo_f = np.loadtxt(a.run + ".odo")
+kf_frames = np.array([k["i"] for k in kfs])
+outs = [("", est_T), (".first", first_T)]
+if a.loops and db["loops"]:   # revisits further apart than one window: a pose graph over the window trajectory
+    from loop_closure import LoopCloser
+    for name, E in list(outs):
+        lc = LoopCloser(db["Ks"], db["T_bcs"])
+        lc.kfs, lc.loops = [dict(i=k["i"], t=k["t"], T=E[j]) for j, k in enumerate(kfs)], list(db["loops"])
+        outs.append((name + ".loop", lc.optimise()))
+        print(f"loops{name}: {len(lc.loops)} kept of {len(db['loops'])}", flush=True)
+for name, E in outs:
+    rows = []
+    for fi, row in enumerate(odo_f):
+        Tq = np.eye(4)
+        Tq[:3, :3] = Rot.from_quat(row[4:8]).as_matrix(); Tq[:3, 3] = row[1:4]
+        k = max(int(np.searchsorted(kf_frames, fi, side="right")) - 1, 0)
+        Tc = E[k] @ inv(odo[k]) @ Tq
+        rows.append([row[0], *Tc[:3, 3], *Rot.from_matrix(Tc[:3, :3]).as_quat()])
+    np.savetxt(a.out + name, np.array(rows), fmt="%.0f" + " %.6f" * 3 + " %.9f" * 4)
+    # heading only: v4's own steps, turned by the window's yaw correction about gravity, then re-integrated. The windows
+    # settle the gyro bias (heading) but their scale is worse than v4's on R_11/R_12, so this keeps v4's scale.
+    yaw = {k: np.arctan2(*(E[k] @ inv(odo[k]))[[1, 0], 0]) for k in range(n)}
+    rows, p_prev, q_prev = [], None, None
+    for fi, row in enumerate(odo_f):
+        k = max(int(np.searchsorted(kf_frames, fi, side="right")) - 1, 0)
+        Rz = Rot.from_euler("z", yaw[k])
+        p = row[1:4]
+        P = p.copy() if p_prev is None else P + Rz.apply(p - p_prev)
+        p_prev = p
+        rows.append([row[0], *P, *(Rz * Rot.from_quat(row[4:8])).as_quat()])
+    np.savetxt(a.out + name + ".yaw", np.array(rows), fmt="%.0f" + " %.6f" * 3 + " %.9f" * 4)
+print(f"wrote {a.out} (each keyframe from its last window), {a.out}.first (its first window), and .yaw of each (heading only)", flush=True)

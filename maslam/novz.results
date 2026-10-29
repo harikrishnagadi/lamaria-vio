@@ -1,0 +1,9 @@
+R_04_medium: rmse=15.37 median=12.50 p90=27.71 max=36.33
+   first10%=13.99 last10%=32.98 5seg_rmse=[12.4, 6.7, 13.6, 8.5, 26.9]
+   coverage: 100% of est matched, spans 100% of gt; extent ratio est/gt: [0.95 1.24 0.78]
+   VERDICT: UNIFORM-DRIFT
+R_10_hard: rmse=27.26 median=23.55 p90=39.51 max=59.82
+   first10%=31.46 last10%=36.00 5seg_rmse=[33.2, 24.5, 22.1, 26.5, 28.6]
+   coverage: 100% of est matched, spans 100% of gt; extent ratio est/gt: [0.97 1.03 3.48]
+   VERDICT: UNIFORM-DRIFT
+NOVZ_DONE
