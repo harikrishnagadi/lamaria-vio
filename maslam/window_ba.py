@@ -9,6 +9,7 @@ Input: the loop-closure keyframe database (`<run>.txt.loopdb.pkl`) and the per-f
 usage: python window_ba.py <run>.txt R_12_10cp --imu_rect --calib calib_devA_rect.npy --out out.txt
 """
 import argparse
+import multiprocessing as mp
 import os
 import pickle
 import time
@@ -50,6 +51,7 @@ ap.add_argument("--drop", type=float, nargs="*", default=[], help="after the fir
 ap.add_argument("--band", type=int, default=0, help="a landmark keeps only observations within this many keyframes of its first (0 = all)")
 ap.add_argument("--sift", type=int, default=0, help="SIFT features per keyframe image instead of the loop closer's ORB (visloc-rs: 1500); 0 = ORB")
 ap.add_argument("--contrast", type=float, default=0.04, help="SIFT contrast threshold (OpenCV default 0.04; visloc-rs 0.01)")
+ap.add_argument("--jobs", type=int, default=os.cpu_count(), help="processes for SIFT and matching (the result does not depend on it)")
 ap.add_argument("--min_obs", type=int, default=3, help="shortest track kept (views)")
 ap.add_argument("--max_lm", type=int, default=150, help="new landmarks per keyframe (subsampled tracks)")
 ap.add_argument("--stereo", type=float, default=0, help="also match cam0 with cam1 in each keyframe, kept within this many px "
@@ -89,16 +91,17 @@ if a.sift:
         feats = pickle.load(open(fcache, "rb"))
     except FileNotFoundError:
         t0 = time.time()
-        sift = cv2.SIFT_create(a.sift, contrastThreshold=a.contrast)
         names = {c: np.loadtxt(f"{base}/camstamp_cam{c}.txt", dtype=str)[10:] for c in (0, 1)}   # v4's frame list (it skips the first 10)
-        feats = []
-        for k in kfs:
-            f = {}
+
+        def sift_kf(k):
+            sift, f = cv2.SIFT_create(a.sift, contrastThreshold=a.contrast), {}
             for c in (0, 1):
                 assert abs(float(names[c][k["i"], 0]) - k["t"]) < 0.02, "keyframe index does not match the image list"
                 kp, d = sift.detectAndCompute(cv2.imread(f"{base}/{a.seq}/aria/cam{c}/data/{names[c][k['i'], 1]}", cv2.IMREAD_GRAYSCALE), None)
                 f[c] = dict(qpts=np.float32([p.pt for p in kp]), qdesc=d if d is not None else np.zeros((0, 128), np.float32))
-            feats.append(f)
+            return f
+        with mp.get_context("fork").Pool(a.jobs) as pool:
+            feats = pool.map(sift_kf, kfs, chunksize=4)
         pickle.dump(feats, open(fcache, "wb"))
         print(f"SIFT: {np.mean([len(f[0]['qpts']) for f in feats]):.0f} per image, {time.time() - t0:.0f}s", flush=True)
     for k, f in zip(kfs, feats):
@@ -139,7 +142,11 @@ try:
     tracks, n_pairs = pickle.load(open(cache, "rb"))
 except FileNotFoundError:
     n_pairs = n_stereo = 0
-    for j in range(n):
+
+    def match_kf(j):
+        """keyframe j against the earlier keyframes at the offsets: [(i, c, its inlier (feature in i, feature in j) pairs)]"""
+        cv2.setRNGSeed(j)   # RANSAC's samples depend on the keyframe only, not on the process that matched it
+        out = []
         for d in a.offsets:
             i = j - d
             if i < 0:
@@ -156,10 +163,14 @@ except FileNotFoundError:
                 E, inl = cv2.findEssentialMat(pi, pj, Ks[c], cv2.RANSAC, 0.999, 1.0)
                 if E is None or inl is None or inl.sum() < 15:
                     continue
-                for m, ok in zip(good, inl.ravel()):
-                    if ok:
-                        union((i, c, m.trainIdx), (j, c, m.queryIdx))
-                n_pairs += 1
+                out.append((i, c, [(m.trainIdx, m.queryIdx) for m, ok in zip(good, inl.ravel()) if ok]))
+        return out
+    pool = mp.get_context("fork").Pool(a.jobs)
+    for j, res in enumerate(pool.imap(match_kf, range(n), chunksize=4)):   # unions in the serial order; components do not depend on it
+        for i, c, pairs in res:
+            for fi, fj in pairs:
+                union((i, c, fi), (j, c, fj))
+            n_pairs += 1
         v0, v1 = kfs[j]["v"].get(0), kfs[j]["v"].get(1)
         if a.stereo and v0 is not None and v1 is not None and len(v0["qdesc"]) >= 20 and len(v1["qdesc"]) >= 20:
             good = [m for m, m2 in (p for p in bf.knnMatch(v0["qdesc"], v1["qdesc"], k=2) if len(p) == 2)
@@ -174,6 +185,7 @@ except FileNotFoundError:
                     if ok:
                         union((j, 0, m.queryIdx), (j, 1, m.trainIdx))
                         n_stereo += 1
+    pool.close()
     tracks = components()
     print(f"stereo: {n_stereo} cam0-cam1 matches", flush=True)
     pickle.dump((tracks, n_pairs), open(cache, "wb"))
