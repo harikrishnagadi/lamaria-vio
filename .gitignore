@@ -13,3 +13,14 @@ visloc_run/logs_b/
 *.zip
 __pycache__/
 .DS_Store
+# visloc-rs runs: working copies of the data and run outputs
+visloc_run/work_*/
+visloc_run/vrwork_*/
+visloc_run/vwork_*/
+visloc_run/vrslam_*/
+visloc_run/vslam_*/
+visloc_run/vrlogs_*/
+visloc_run/vlogs_*/
+visloc_run/vio/
+visloc_run/vio_ref/
+visloc_run/submission.zip
