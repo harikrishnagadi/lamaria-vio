@@ -644,11 +644,16 @@ for i in range(1, n):
                 pass
             if lc is not None and j % 10 == 0 and j in sol_out:   # keyframe every 0.5 s
                 add_keyframe(j)
-    frame_diag.append([ts[i], np.linalg.norm(np.asarray(est_vec(V(i)))), gf_all.size(), n_seen_active, n_act,
-                       len(obs_by_frame.get(i, [])), len(active), float(is_static[i])] + [rej[k] for k in REJ]
-                      + [np.linalg.norm(prev_before.translation() - est_pose(X(i - 1)).translation()),   # how far this
-                         np.degrees(np.linalg.norm(gtsam.Rot3.Logmap(prev_before.rotation().between(   # update moved
-                             est_pose(X(i - 1)).rotation()))))])                                          # frame i-1
+    try:
+        frame_diag.append([ts[i], np.linalg.norm(np.asarray(est_vec(V(i)))), gf_all.size(), n_seen_active, n_act,
+                           len(obs_by_frame.get(i, [])), len(active), float(is_static[i])] + [rej[k] for k in REJ]
+                          + [np.linalg.norm(prev_before.translation() - est_pose(X(i - 1)).translation()),   # how far this
+                             np.degrees(np.linalg.norm(gtsam.Rot3.Logmap(prev_before.rotation().between(   # update moved
+                                 est_pose(X(i - 1)).rotation()))))])                                          # frame i-1
+    except RuntimeError as e:   # the estimate itself is indeterminate: stop as above (sequence_2_11 lost 40 min at 8 s from its end)
+        print(f"VIOISAM_STOPPED frame {i} t={ts[i]:.3f}: {str(e)[:60]}", flush=True)
+        stopped = True
+        break
     rej = dict.fromkeys(REJ, 0)
     if i % 50 == 0:   # bias getter not wrapped; refresh via full estimate periodically
         bias_est = est_bias(B(i))

@@ -35,6 +35,8 @@ ap.add_argument("--offsets", type=int, nargs="+", default=[1, 2, 4, 8, 16, 32, 6
 ap.add_argument("--iters", type=int, default=15)
 ap.add_argument("--odo_sigma", type=float, nargs=2, default=None, metavar=("ROT", "TRANS"),
                 help="v4 relative motion between consecutive keyframes as a soft factor (rad, m per 0.5 s step)")
+ap.add_argument("--odo_trust", help="analysis/trust_predict.py's per-keyframe predicted v4 step error: the odo link into a "
+                "keyframe gets translation sigma = predicted error / sqrt(3) per axis (rotation keeps --odo_sigma's)")
 ap.add_argument("--tri_px", type=float, default=4.0, help="triangulation gate: max reprojection error with the current poses")
 ap.add_argument("--px", type=float, default=1.0, help="pixel noise of a keypoint")
 ap.add_argument("--warmup", type=float, default=0.0, help="seconds after the start with a 10x looser gyro bias random walk (device warming up)")
@@ -52,6 +54,10 @@ ap.add_argument("--min_obs", type=int, default=3, help="shortest track kept (vie
 ap.add_argument("--max_lm", type=int, default=150, help="new landmarks per keyframe (subsampled tracks)")
 ap.add_argument("--stereo", type=float, default=0, help="also match cam0 with cam1 in each keyframe, kept within this many px "
                 "of the factory epipolar line (0 = off): the 2-camera baseline gives the solve metric scale without acceleration")
+ap.add_argument("--ext_segments", type=int, default=0, help="pass mode: estimate each camera's rotation in this many equal "
+                "time segments of the walk (visloc-rs: 8; the glasses flex over a recording); 0 = factory rotations")
+ap.add_argument("--ext_seg_sigma", type=float, default=0.05, help="rotation change between consecutive segments (deg)")
+ap.add_argument("--ext_sigma", type=float, default=0.5, help="prior on each segment's rotation correction (deg)")
 ap.add_argument("--revisits", help="second pass: revisit matches (revisit.py's .revisits.npz) join the tracks; start it "
                 "from revisit.py's loop-corrected trajectory (--init), or the revisit observations fail the checks")
 a = ap.parse_args()
@@ -200,6 +206,40 @@ odo = {k: kfs[k]["T"] for k in range(n)}
 est_T = {}                     # latest estimate per keyframe
 est_v, est_b = {}, {}
 first_T = {}                   # estimate from the first window that solved it (<= `every` s after the keyframe)
+EXT = a.ext_segments if a.span <= 0 else 0   # per-camera rotations in time segments: pass mode only
+trust = dict(zip(np.load(a.odo_trust)["k"].tolist(), np.load(a.odo_trust)["trans_m"].tolist())) if a.odo_trust else {}
+
+
+def Cs(k, c):   # camera pose of keyframe k, camera c (only with --ext_segments)
+    return gtsam.symbol("c", 2 * k + c)
+
+
+def Ds(c, s):   # rotation correction of camera c in segment s
+    return gtsam.symbol("d", c * max(EXT, 1) + s)
+
+
+def seg(k):
+    return min(int((kt[k] - kt[0]) / (kt[-1] - kt[0] + 1e-9) * EXT), EXT - 1)
+
+
+est_D = {(c, s): gtsam.Rot3() for c in (0, 1) for s in range(EXT)}
+CAM_TIE = gtsam.noiseModel.Isotropic.Sigma(6, 1e-6)
+D_ROT = np.vstack([np.eye(3), np.zeros((3, 3))])   # a rotation increment as a Pose3 increment (rotation first)
+
+
+def cam_tie(c):
+    """C = X Tbc Pose3(D, 0): a keyframe's camera pose rides on its body pose and its segment's rotation correction"""
+    def f(this, values, H):
+        ks_ = this.keys()
+        Xk, D, C = values.atPose3(ks_[0]), values.atRot3(ks_[1]), values.atPose3(ks_[2])
+        BD = gB[c].compose(gtsam.Pose3(D, np.zeros(3)))
+        Q = Xk.compose(BD)
+        if H is not None:   # first order around a zero error: the tie is tight
+            H[0] = BD.inverse().AdjointMap()
+            H[1] = D_ROT
+            H[2] = -Q.inverse().compose(C).AdjointMap()
+        return gtsam.Pose3.Logmap(C.between(Q))
+    return f
 
 
 def init_from(k_ref, k):
@@ -281,7 +321,8 @@ while True:
                 ok = []
                 for k, c, f in lm_obs[ti]:
                     try:
-                        uv = gtsam.PinholeCameraCal3_S2(r.atPose3(X(k)).compose(gB[c]), gK[c]).project(Xw)
+                        Pc = r.atPose3(Cs(k, c)) if EXT else r.atPose3(X(k)).compose(gB[c])
+                        uv = gtsam.PinholeCameraCal3_S2(Pc, gK[c]).project(Xw)
                         good = np.linalg.norm(np.asarray(uv) - kfs[k]["v"][c]["qpts"][f]) <= thr
                     except Exception:   # behind the camera (cheirality)
                         good = False
@@ -304,12 +345,23 @@ while True:
                 pim = (imu_warm if kt[k] - kt[0] < a.warmup else imu).preintegrate(kt[k - 1], kt[k], est_b[k - 1])
                 g.add(gtsam.CombinedImuFactor(X(k - 1), V(k - 1), X(k), V(k), B(k - 1), B(k), pim))
                 if a.odo_sigma:   # v4's dense short-term tracking: local shape and scale; loose in rotation so its drift can be undone
+                    st_ = trust.get(k, a.odo_sigma[1] * np.sqrt(3)) / np.sqrt(3) if a.odo_trust else a.odo_sigma[1]
                     g.add(gtsam.BetweenFactorPose3(X(k - 1), X(k), gtsam.Pose3(inv(odo[k - 1]) @ odo[k]),
-                                                   gtsam.noiseModel.Diagonal.Sigmas(np.r_[a.odo_sigma[0] * np.ones(3), a.odo_sigma[1] * np.ones(3)])))
+                                                   gtsam.noiseModel.Diagonal.Sigmas(np.r_[a.odo_sigma[0] * np.ones(3), st_ * np.ones(3)])))
+            for c in (0, 1) if EXT else ():
+                vals.insert(Cs(k, c), gtsam.Pose3(est_T[k]).compose(gB[c]).compose(gtsam.Pose3(est_D[c, seg(k)], np.zeros(3))))
+                g.add(gtsam.CustomFactor(CAM_TIE, [X(k), Ds(c, seg(k)), Cs(k, c)], cam_tie(c)))
+        for (c, s), D in est_D.items():   # empty without --ext_segments
+            vals.insert(Ds(c, s), D)
+            g.add(gtsam.PriorFactorRot3(Ds(c, s), gtsam.Rot3(), gtsam.noiseModel.Isotropic.Sigma(3, np.radians(a.ext_sigma))))
+            if s:
+                g.add(gtsam.BetweenFactorRot3(Ds(c, s - 1), Ds(c, s), gtsam.Rot3(),
+                                              gtsam.noiseModel.Isotropic.Sigma(3, np.radians(a.ext_seg_sigma))))
         for ti, obs in lm_obs.items():
             for k, c, f in obs:
-                g.add(gtsam.GenericProjectionFactorCal3_S2(gtsam.Point2(*kfs[k]["v"][c]["qpts"][f]), NOISE_PX,
-                                                           X(k), L(ti), gK[c], gB[c]))
+                z = gtsam.Point2(*kfs[k]["v"][c]["qpts"][f])
+                g.add(gtsam.GenericProjectionFactorCal3_S2(z, NOISE_PX, Cs(k, c), L(ti), gK[c]) if EXT else
+                      gtsam.GenericProjectionFactorCal3_S2(z, NOISE_PX, X(k), L(ti), gK[c], gB[c]))
             vals.insert(L(ti), gtsam.Point3(*lm_X[ti]))
         n_lm = len(lm_obs)
         p = gtsam.LevenbergMarquardtParams(); p.setMaxIterations(a.iters)
@@ -325,6 +377,11 @@ while True:
                 print(f"  solve: error {e0:.4g} -> {opt.error():.4g} in {opt.iterations()} of {a.iters} iterations", flush=True)
             for k in ks:
                 est_T[k] = r.atPose3(X(k)).matrix(); est_v[k] = r.atVector(V(k)); est_b[k] = r.atConstantBias(B(k))
+            for cs in est_D:
+                est_D[cs] = r.atRot3(Ds(*cs))
+            if EXT:
+                print("  camera rotation corrections (deg) per segment: " + " | ".join(
+                    f"cam{c} " + " ".join(f"{np.degrees(np.linalg.norm(est_D[c, s].ypr())):.2f}" for s in range(EXT)) for c in (0, 1)), flush=True)
         except RuntimeError as e:
             print(f"  window at {w_end - kt[0]:.0f}s failed: {e}", flush=True)
             r = None
