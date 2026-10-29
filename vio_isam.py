@@ -1,11 +1,12 @@
 """Incremental precision VIO — iSAM2, frame-at-a-time (deterministic, no windows).
 
 Classical estimator topology: one frame at a time, explicit landmarks
-(GenericProjectionFactor with per-camera body_P_sensor incl. the baked
-2.9-deg extrinsic fix), full-rate CombinedImuFactors, gravity-aligned static
+(GenericProjectionFactor with per-camera body_P_sensor from the factory
+extrinsic), full-rate CombinedImuFactors, gravity-aligned static
 start. No init trajectory, no batch windows, no basins.
 """
 import argparse
+import os
 import time
 
 import gtsam
@@ -13,7 +14,7 @@ import numpy as np
 import yaml
 from scipy.spatial.transform import Rotation
 
-from imu import IMUHandler
+from imu import DEFAULT_NOISE, IMUHandler
 from klt_tracks import track_sequence
 
 X = lambda i: gtsam.symbol("x", i)
@@ -29,11 +30,32 @@ ap.add_argument("--subsample", type=int, default=2)
 ap.add_argument("--cams", default="0,1")
 ap.add_argument("--min_track", type=int, default=8)
 ap.add_argument("--skip", type=int, default=10)
-ap.add_argument("--no_extfix", action="store_true")
+ap.add_argument("--extfix", action="store_true", help="July's baked 2.9-deg EXT_FIX; off by default: it reads the gyro along "
+                "3-deg-wrong axes, so fast head turns tilt gravity into velocity and v4 runs away (R_09/R_11-13)")
 ap.add_argument("--lag", type=float, default=0.0, help="fixed-lag smoother window (s); 0 = full iSAM2")
 ap.add_argument("--ma_anchor", default="", help="old maslam trajectory: add its relative poses as robust-scaffold between-factors (hybrid mode)")
 ap.add_argument("--reacq", action="store_true", help="ORB re-acquisition: merge revisit tracks into lost landmark ids (FIX 5)")
+ap.add_argument("--kf_dt", type=float, default=0.0, help="keyframe mode: smoother runs on frames >= kf_dt s apart, landmarks expire with their birth keyframe, other frames IMU-densified; 0 = every frame")
+ap.add_argument("--loop", action="store_true", help="loop closure: keyframe ORB/PnP matches + pose graph correct the output (loop_closure.py)")
+ap.add_argument("--one_update", action="store_true", help="one smoother update per frame (IMU + vision together); gating uses the IMU-predicted pose")
+ap.add_argument("--no_stereo", action="store_true", help="skip the cam0->cam1 cross-LK pre-pass (13 pairs in R_01's first 60 s, 13 s of work)")
+ap.add_argument("--qr", action="store_true", help="QR factorisation (July's choice); Cholesky by default")
+ap.add_argument("--calib", help="calib_fit.py result (.npy: time offset ms, then per-camera IMU-frame rotation correction deg)")
+ap.add_argument("--imu_rect", action="store_true", help="read imu_rect.txt: raw IMU with the factory scale/misalignment/bias applied (analysis/imu_rectify.py)")
+ap.add_argument("--birth_dt", type=float, default=0.0, help="a newborn landmark keeps only observations >= this many s apart, newest first "
+                "(Basalt/VINS: a few keyframe views at birth, later ones frame by frame); 0 = its whole track")
+ap.add_argument("--max_births", type=int, default=40, help="new landmarks per frame")
+ap.add_argument("--reanchor", type=float, default=0.0, help="re-solve frame i's pose from the map (PnP RANSAC) when fewer than this "
+                "fraction of the seen landmarks pass the gate against the IMU prediction (needs --one_update); 0 = off")
+ap.add_argument("--init_from", help="trajectory (.txt, ns) to start from: pose and velocity at the first frame, instead of a static start (restart.py)")
+ap.add_argument("--init_bias", type=float, nargs=6, help="starting IMU bias: accel xyz, gyro xyz (restart.py takes it from the earlier run's .biasdiag)")
+ap.add_argument("--gate_px", type=float, default=8.0, help="drop an active landmark's observation when the predicted pose reprojects it further than this")
+ap.add_argument("--relin_skip", type=int, default=10, help="ISAM2 relinearizeSkip")
+ap.add_argument("--gyro_rw", type=float, default=None, help="gyro bias random walk (default imu.DEFAULT_NOISE 1.9e-5; visloc-rs uses 1e-6..1e-7 on Aria)")
+ap.add_argument("--t0", type=float, default=0.0, help="crop: start s after the first frame (debug repro)")
+ap.add_argument("--t1", type=float, default=0.0, help="crop: end s after the first frame; 0 = to the end")
 a = ap.parse_args()
+assert not (a.loop and a.kf_dt > 0), "--loop indexes frames; keyframe mode remaps them"
 base = f"{a.data_root}/{a.seq}"
 
 # ---- frames ----
@@ -44,6 +66,8 @@ for cam in [int(c) for c in a.cams.split(",")]:
         t, name = line.split()
         ss.append((float(t), f"{base}/{a.seq}/aria/cam{cam}/data/{name}"))
     ss = ss[:: a.subsample][a.skip:]
+    if a.t0 or a.t1:
+        ss = [s_ for s_ in ss if s_[0] - ss[0][0] >= a.t0 and (not a.t1 or s_[0] - ss[0][0] <= a.t1)]
     stamps[cam] = [s[0] for s in ss]
     paths[cam] = [s[1] for s in ss]
 cams = sorted(paths)
@@ -58,8 +82,11 @@ for cam in cams:
     fx, fy, cx, cy = c["calibration"][:4]
     Ks[cam] = gtsam.Cal3_S2(fx, fy, 0.0, cx, cy)
     T = np.array(c["Tic"], dtype=np.float64)
-    if not a.no_extfix:
+    if a.extfix:
         Rd = Rotation.from_rotvec(-EXT_FIX).as_matrix()
+        T = np.block([[Rd @ T[:3, :3], (Rd @ T[:3, 3]).reshape(3, 1)], [np.zeros((1, 3)), np.ones((1, 1))]])
+    if a.calib:   # fitted on other walks of the same device, no ground truth (analysis/calib_fit.py)
+        Rd = Rotation.from_rotvec(np.deg2rad(np.load(a.calib)[1 + 3 * cam: 4 + 3 * cam])).as_matrix()
         T = np.block([[Rd @ T[:3, :3], (Rd @ T[:3, 3]).reshape(3, 1)], [np.zeros((1, 3)), np.ones((1, 1))]])
     bps[cam] = gtsam.Pose3(gtsam.Rot3(T[:3, :3]), gtsam.Point3(*T[:3, 3]))
 
@@ -106,7 +133,7 @@ LKS = dict(winSize=(21, 21), maxLevel=3,
            criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 30, 0.01))
 stereo_obs = {}          # (tid, fi) -> (u1, v1)
 t0 = time.time()
-for fi in range(n):
+for fi in range(0 if a.no_stereo else n):
     pl = pts_by_frame.get(fi)
     if not pl:
         continue
@@ -142,7 +169,23 @@ for fi in range(n):
         print(f"  [stereo] frame {fi}/{n} pairs={len(stereo_obs)} ({time.time()-t0:.0f}s)", flush=True)
 print(f"stereo pairs: {len(stereo_obs)} in {time.time()-t0:.0f}s", flush=True)
 
-imu = IMUHandler(f"{base}/imu.txt")
+# ---- keyframe mode: tracks stay full-rate, the smoother only sees keyframes ----
+ts_all, kf = ts, list(range(n))
+if a.kf_dt > 0:
+    kf = [0]
+    for fi in range(1, n):
+        if ts[fi] - ts[kf[-1]] >= a.kf_dt - 1e-3:
+            kf.append(fi)
+    remap = {f: j for j, f in enumerate(kf)}
+    obs_by_frame = {remap[f]: o for f, o in obs_by_frame.items() if f in remap}
+    track_obs = {tid: [(remap[f], c_, u_, v_) for f, c_, u_, v_ in o if f in remap] for tid, o in track_obs.items()}
+    stereo_obs = {(tid, remap[f]): uv for (tid, f), uv in stereo_obs.items() if f in remap}
+    ts, n = ts[kf], len(kf)
+    print(f"keyframe mode: {n} keyframes (every {a.kf_dt}s) from {len(ts_all)} frames", flush=True)
+
+imu = IMUHandler(f"{base}/imu_rect.txt" if a.imu_rect else f"{base}/imu.txt", noise=DEFAULT_NOISE[:3] + (a.gyro_rw or DEFAULT_NOISE[3],))
+if a.calib:
+    imu.t = imu.t - np.load(a.calib)[0] * 1e-3   # the image at t matches the IMU at t + dt
 
 # ---- gravity-aligned static start ----
 m0 = (imu.t >= ts[0] - 0.3) & (imu.t <= ts[0] + 0.7)
@@ -156,12 +199,13 @@ print(f"static start: |a0| {np.linalg.norm(a0):.3f}", flush=True)
 
 ip = gtsam.ISAM2Params()
 ip.setRelinearizeThreshold(0.05)
-ip.relinearizeSkip = 10
-ip.setFactorization("QR")   # Cholesky fails (Indeterminant) on the stiff IMU chain
+ip.relinearizeSkip = a.relin_skip
+ip.setFactorization("QR" if a.qr else "CHOLESKY")   # Cholesky: same estimate as QR (R_01 0.473424 both), 14-27x faster
 if a.lag > 0:
-    import gtsam_unstable
     isam = None
-    flsm = gtsam_unstable.IncrementalFixedLagSmoother(a.lag, ip)
+    # gtsam 4.3 moved the fixed-lag smoother from gtsam_unstable into gtsam
+    FLS = getattr(gtsam, "IncrementalFixedLagSmoother", None) or __import__("gtsam_unstable").IncrementalFixedLagSmoother
+    flsm = FLS(a.lag, ip)
 else:
     isam = gtsam.ISAM2(ip)
     flsm = None
@@ -185,7 +229,10 @@ def _vals():
         _cur_vals = flsm.calculateEstimate()
     return _cur_vals
 
+_pred = {}   # --one_update: frame i's IMU-predicted pose until its single update lands
 def est_pose(key):
+    if key in _pred:
+        return _pred[key]
     return _vals().atPose3(key) if flsm is not None else getattr(isam, "calculateEstimatePose3")(key)
 
 def est_vec(key):
@@ -199,26 +246,50 @@ def est_bias(key):
 
 g = gtsam.NonlinearFactorGraph()
 vals = gtsam.Values()
-pose0 = gtsam.Pose3(gtsam.Rot3(R0), gtsam.Point3(0, 0, 0))
-b0 = gtsam.imuBias.ConstantBias(np.zeros(3), np.zeros(3))
+pose0, vel0 = gtsam.Pose3(gtsam.Rot3(R0), gtsam.Point3(0, 0, 0)), np.zeros(3)
+if a.init_from:   # mid-walk restart: continue the earlier run's frame and motion (a static start assumes v = 0, a = g)
+    _tr = np.loadtxt(a.init_from)
+    _tt = _tr[:, 0] / 1e9
+    _k = int(np.clip(np.searchsorted(_tt, ts[0]), 1, len(_tt) - 2))
+    assert abs(_tt[_k] - ts[0]) < 0.1, "--init_from has no pose at the first frame"
+    pose0 = gtsam.Pose3(gtsam.Rot3(Rotation.from_quat(_tr[_k, 4:8]).as_matrix()), gtsam.Point3(*_tr[_k, 1:4]))
+    _m = (_tt > ts[0] - 0.25) & (_tt < ts[0] + 0.25)
+    vel0 = np.polyfit(_tt[_m] - ts[0], _tr[_m, 1:4], 1)[0]
+    print(f"start from {a.init_from}: |v0| {np.linalg.norm(vel0):.2f} m/s", flush=True)
+b0 = gtsam.imuBias.ConstantBias(*(np.array(a.init_bias).reshape(2, 3) if a.init_bias else np.zeros((2, 3))))
 g.push_back(gtsam.PriorFactorPose3(X(0), pose0,
     gtsam.noiseModel.Diagonal.Sigmas(np.array([0.03, 0.03, 1e-3, 1e-4, 1e-4, 1e-4]))))
-g.push_back(gtsam.PriorFactorVector(V(0), np.zeros(3), gtsam.noiseModel.Isotropic.Sigma(3, 0.1)))
+g.push_back(gtsam.PriorFactorVector(V(0), vel0, gtsam.noiseModel.Isotropic.Sigma(3, 0.1)))
 g.push_back(gtsam.PriorFactorConstantBias(B(0), b0,
     gtsam.noiseModel.Diagonal.Sigmas(np.r_[0.05 * np.ones(3), 0.005 * np.ones(3)])))
 vals.insert(X(0), pose0)
-vals.insert(V(0), np.zeros(3))
+vals.insert(V(0), vel0)
 vals.insert(B(0), b0)
 upd(g, vals, {X(0): ts[0], V(0): ts[0], B(0): ts[0]})
 
 PX = gtsam.noiseModel.Robust.Create(
     gtsam.noiseModel.mEstimator.Huber.Create(1.5), gtsam.noiseModel.Isotropic.Sigma(2, 1.0))
 active = {}             # tid -> True (landmark in graph)
-dead = set()            # tid rejected forever
+dead = set(map(int, os.environ.get("VIO_DEAD", "").split())) if os.environ.get("VIO_DEAD") else set()   # tid rejected forever (VIO_DEAD: debug ban list)
 n_lm = 0
 
 def cam_pose(fi_, cam_, est_pose):
     return est_pose.compose(bps[cam_])
+
+def rot_flow(seen):
+    """(rotation-only flow, observed motion) in px, max over the stint from its first observation. A world point
+    follows the flow the camera's estimated rotation predicts (plus translation parallax); a point on the wearer's
+    body or a hand-held object barely moves in the image while the head turns."""
+    fi0, cam, u0, v0 = seen[0]
+    K = Ks[cam].K()
+    ray = est_pose(X(fi0)).compose(bps[cam]).rotation().matrix() @ np.linalg.solve(K, [u0, v0, 1.0])   # world frame
+    flow = disp = 0.0
+    for fi, _, u_, v_ in seen[1:]:
+        p = K @ est_pose(X(fi)).compose(bps[cam]).rotation().matrix().T @ ray
+        if p[2] > 1e-6:
+            flow = max(flow, float(np.hypot(p[0] / p[2] - u0, p[1] / p[2] - v0)))
+        disp = max(disp, float(np.hypot(u_ - u0, v_ - v0)))
+    return flow, disp
 
 def try_triangulate(tid):
     """Motion triangulation with PARALLAX-ANGLE conditioning gate (no position
@@ -235,6 +306,7 @@ def try_triangulate(tid):
             break
     seen = seen[cut:]
     if len(seen) < 5:
+        rej["short"] += 1
         return None
     try:
         poses = gtsam.Pose3Vector()
@@ -246,20 +318,24 @@ def try_triangulate(tid):
             poses.append(est_pose(X(fi)).compose(bps[cam]))
             meas.append(gtsam.Point2(u_, v_))
         if len(poses) < 3:
+            rej["short"] += 1
             return None
         pt = gtsam.triangulatePoint3(poses, Ks[cam0], meas, 1e-9, True)
     except Exception:
+        rej["exc"] += 1
         return None
     # parallax-angle conditioning gate over the full observation arc
     d_first = np.asarray(pt) - np.asarray(poses[0].translation())
     d_last = np.asarray(pt) - np.asarray(poses[len(poses) - 1].translation())
     cosang = d_first @ d_last / max(np.linalg.norm(d_first) * np.linalg.norm(d_last), 1e-12)
     if np.degrees(np.arccos(np.clip(cosang, -1, 1))) < 1.0:
+        rej["parallax"] += 1
         return None
     for fi, cam, u_, v_ in seen:
         Tc = est_pose(X(fi)).compose(bps[cam])
         pc = Tc.transformTo(pt)
         if pc[2] < 0.3 or pc[2] > 25.0:
+            rej["depth"] += 1
             dead.add(tid)
             return None
         try:
@@ -268,8 +344,17 @@ def try_triangulate(tid):
             dead.add(tid)
             return None
         if np.linalg.norm(np.asarray(pr) - np.array([u_, v_])) > 3.0:
+            rej["reproj"] += 1
             dead.add(tid)
             return None
+    flow, disp = rot_flow(seen)
+    birth_diag.append([ts[i], tid, seen[0][1], len(seen), flow, disp, float(np.linalg.norm(d_last)), seen[-1][2], seen[-1][3]])
+    if a.birth_dt > 0:   # KLT errors are correlated in time: a 4 s track is worth far fewer than its 80 observations
+        kept = [seen[-1]]
+        for o in reversed(seen[:-1]):
+            if ts[kept[-1][0]] - ts[o[0]] >= a.birth_dt - 1e-3:
+                kept.append(o)
+        seen = kept[::-1]
     gf = gtsam.NonlinearFactorGraph()
     vv = gtsam.Values()
     vv.insert(lm_key(tid), pt)
@@ -286,6 +371,41 @@ def try_triangulate(tid):
     active[tid] = True
     n_lm += 1
     return gf, vv
+
+def reanchor(i, pred):
+    """(pose, note) when most of frame i's landmarks miss the gate around the IMU prediction: then the prediction, not
+    the map, is off (ORB-SLAM3 / VINS-Mono style recovery). PnP RANSAC on the camera that sees the most landmarks."""
+    P, n_ok = [], 0
+    for tid, cam, u_, v_ in obs_by_frame.get(i, []):
+        if tid not in active or tid in dead:
+            continue
+        try:
+            pt = np.asarray(est_point(lm_key(tid)))
+        except Exception:
+            continue
+        P.append((cam, pt, u_, v_))
+        try:
+            pr = gtsam.PinholeCameraCal3_S2(pred.compose(bps[cam]), Ks[cam]).project(pt)
+            n_ok += np.hypot(pr[0] - u_, pr[1] - v_) <= a.gate_px
+        except Exception:
+            pass
+    if len(P) < 20 or n_ok >= a.reanchor * len(P):
+        return None
+    cam = max(cams, key=lambda c: sum(p[0] == c for p in P))
+    Q = [p for p in P if p[0] == cam]
+    if len(Q) < 12:
+        return None
+    Tcw = pred.compose(bps[cam]).inverse()
+    ok, rvec, tvec, inl = cv2.solvePnPRansac(
+        np.array([p[1] for p in Q]), np.array([[p[2], p[3]] for p in Q]), Ks[cam].K(), None,
+        cv2.Rodrigues(Tcw.rotation().matrix())[0], np.asarray(Tcw.translation()).reshape(3, 1).copy(),
+        useExtrinsicGuess=True, iterationsCount=200, reprojectionError=3.0, confidence=0.999)
+    if not ok or inl is None or len(inl) < max(12, 0.5 * len(Q)):
+        return None
+    pose = gtsam.Pose3(gtsam.Rot3(cv2.Rodrigues(rvec)[0]), gtsam.Point3(*tvec.ravel())).inverse().compose(bps[cam].inverse())
+    d = pose.between(pred)
+    return pose, (f"{n_ok}/{len(P)} passed the gate; PnP cam{cam} {len(inl)}/{len(Q)} inliers, moved "
+                  f"{np.linalg.norm(d.translation()):.2f} m {np.degrees(np.linalg.norm(gtsam.Rot3.Logmap(d.rotation()))):.1f} deg")
 
 def M0inv(M):
     """inverse of a camera pose matrix (world_T_cam) -> projection rows (cam_T_world)."""
@@ -331,13 +451,44 @@ if a.ma_anchor:
     print(f"hybrid scaffold: {len(ma_pairs)} MapAnything between-factors from {a.ma_anchor}", flush=True)
 MA_SCAFF = gtsam.noiseModel.Diagonal.Sigmas(np.r_[np.deg2rad(8.0) * np.ones(3), 0.25 * np.ones(3)])
 
+lc = None
+if a.loop:
+    from loop_closure import LoopCloser
+    lc = LoopCloser({c: Ks[c].K() for c in cams}, {c: bps[c].matrix() for c in cams})
+
+def add_keyframe(j):
+    """Hand the smoothed pose of frame j, each camera's image and its live landmarks to the loop closer."""
+    views = {}
+    for c in cams:
+        uv, pts = [], []
+        for tid, cam, u_, v_ in obs_by_frame.get(j, []):
+            if cam == c and tid in active:
+                try:
+                    pts.append(np.asarray(est_point(lm_key(tid))))
+                    uv.append((u_, v_))
+                except Exception:
+                    pass
+        views[c] = (cv2.imread(paths[c][j], cv2.IMREAD_GRAYSCALE), np.array(uv).reshape(-1, 2), np.array(pts).reshape(-1, 3))
+    r = lc.add(j, ts[j], sol_out[j].matrix(), views)
+    if r:
+        print(f"  [loop] frame {j} -> frame {lc.kfs[r[0]]['i']} ({r[3]} PnP inliers)", flush=True)
+
 t_run = time.time()
+n_reanchor = 0
+stopped = False
+assert not a.reanchor or a.one_update, "--reanchor needs --one_update"
 bias_est = b0
 diag_rows = []
+birth_diag = []   # t, track id, camera, observations, rotation-only flow px, observed motion px, distance m, u, v
+frame_diag = []   # t, |v|, vision factors, active seen, newborn, tracks in frame, active total, static, rejections, frame i-1 moved (m, deg)
+REJ = ("short", "exc", "parallax", "depth", "reproj")
+rej = dict.fromkeys(REJ, 0)
 sol_out = {}
 pending = [0]
 lm_last_ts = {}
+lm_birth = {}
 lm_gen = {}
+kf_state = {}   # keyframe index -> (velocity, bias) for densification
 def lm_key(tid):
     return L(tid * 4 + lm_gen.get(tid, 0))
 for i in range(1, n):
@@ -350,7 +501,7 @@ for i in range(1, n):
     g.push_back(gtsam.CombinedImuFactor(X(i - 1), V(i - 1), X(i), V(i), B(i - 1), B(i), pim))
     # FIX 3: no per-frame feather bias (it let bias absorb real motion).
     # Keep a regularizer ONLY during the first 20 vision-less frames.
-    if i < 20:
+    if ts[i] - ts[0] < 0.999:   # first 20 frames at 20 Hz (time-based so keyframe mode matches)
         g.push_back(gtsam.PriorFactorConstantBias(B(i), b0,
             gtsam.noiseModel.Diagonal.Sigmas(np.r_[1.0 * np.ones(3), 0.1 * np.ones(3)])))
     if i in ma_pairs:
@@ -363,7 +514,18 @@ for i in range(1, n):
     vals.insert(X(i), nav.pose())
     vals.insert(V(i), nav.velocity())
     vals.insert(B(i), bias_est)
-    upd(g, vals, {X(i): ts[i], V(i): ts[i], B(i): ts[i]})
+    imu_ts = {X(i): ts[i], V(i): ts[i], B(i): ts[i]}
+    if a.one_update:
+        _pred[X(i)] = nav.pose()
+        r = reanchor(i, nav.pose()) if a.reanchor > 0 else None
+        if r is not None:   # gate, triangulate and start the solve from the map's pose
+            _pred[X(i)] = r[0]
+            vals.erase(X(i))
+            vals.insert(X(i), r[0])
+            n_reanchor += 1
+            print(f"  [reanchor] t={ts[i] - ts[0]:.2f}s {r[1]}", flush=True)
+    else:
+        upd(g, vals, imu_ts)
 
     # vision: attach observations of active landmarks; try to activate candidates
     gf_all = gtsam.NonlinearFactorGraph()
@@ -375,9 +537,14 @@ for i in range(1, n):
         if tid in dead:
             continue
         if tid in active:
-            if a.lag > 0 and ts[i] - lm_last_ts.get(tid, ts[i]) > a.lag - 0.5:
+            # keyframe mode ages landmarks from birth (they are stamped with it), so a landmark
+            # is marginalized with its host keyframes instead of densely linking the window
+            lm_ref = lm_birth if a.kf_dt > 0 else lm_last_ts
+            if a.lag > 0 and ts[i] - lm_ref.get(tid, ts[i]) > a.lag - 0.5:
                 del active[tid]              # marginalized out: retire, allow re-birth
-                if lm_gen.get(tid, 0) < 3:
+                if a.kf_dt > 0:
+                    lm_gen[tid] = (lm_gen.get(tid, 0) + 1) % 4   # old key long marginalized by reuse
+                elif lm_gen.get(tid, 0) < 3:
                     lm_gen[tid] = lm_gen.get(tid, 0) + 1
                 else:
                     dead.add(tid)
@@ -386,7 +553,7 @@ for i in range(1, n):
                 pt = est_point(lm_key(tid))
                 Tc = est_pose(X(i)).compose(bps[cam])
                 pr = gtsam.PinholeCameraCal3_S2(Tc, Ks[cam]).project(pt)
-                if np.linalg.norm(np.asarray(pr) - np.array([u_, v_])) > 8.0:
+                if np.linalg.norm(np.asarray(pr) - np.array([u_, v_])) > a.gate_px:
                     continue
             except Exception:
                 continue
@@ -399,12 +566,12 @@ for i in range(1, n):
                 try:
                     Tc1_ = est_pose(X(i)).compose(bps[1])
                     pr1 = gtsam.PinholeCameraCal3_S2(Tc1_, Ks[1]).project(pt)
-                    if np.linalg.norm(np.asarray(pr1) - np.array([u1_, v1_])) <= 8.0:
+                    if np.linalg.norm(np.asarray(pr1) - np.array([u1_, v1_])) <= a.gate_px:
                         gf_all.push_back(gtsam.GenericProjectionFactorCal3_S2(
                             gtsam.Point2(u1_, v1_), PX, X(i), lm_key(tid), Ks[1], bps[1]))
                 except Exception:
                     pass
-        elif n_act < 40 and n_seen_active + n_act < 120:   # relaxed budget (stereo conditions cheaply)
+        elif n_act < a.max_births and n_seen_active + n_act < 120:   # relaxed budget (stereo conditions cheaply)
             r = try_triangulate(tid)
             if r is not None:
                 n_act += 1
@@ -419,13 +586,47 @@ for i in range(1, n):
         gs = gtsam.NonlinearFactorGraph()
         gs.push_back(gtsam.PriorFactorConstantBias(B(i), bias_est,
             gtsam.noiseModel.Diagonal.Sigmas(np.r_[0.5 * np.ones(3), 0.05 * np.ones(3)])))
+        if a.one_update:
+            g.push_back(gs.at(0))
+        else:
+            try:
+                upd(gs, gtsam.Values(), {})
+            except Exception:
+                pass
+    prev_before = est_pose(X(i - 1))
+    if a.one_update:   # IMU, ZUPT, stabiliser and vision in one smoother update
+        g_imu_only, vals_imu_only = gtsam.NonlinearFactorGraph(g), gtsam.Values(vals)
+        for k in range(gf_all.size()):
+            g.push_back(gf_all.at(k))
+        vals.insert(vv_all)
+        lm_ts = {lm_key(t_): ts[i] for t_ in (touched if a.kf_dt <= 0 else [t_ for t_ in touched if vv_all.exists(lm_key(t_))])}
         try:
-            upd(gs, gtsam.Values(), {})
-        except Exception:
-            pass
-    if gf_all.size():
+            upd(g, vals, {**imu_ts, **lm_ts})
+            for t_ in touched:
+                lm_last_ts[t_] = ts[i]
+                if a.kf_dt > 0 and t_ in lm_ts:
+                    lm_birth[t_] = ts[i]
+        except Exception as e:   # keep the frame's states even if its vision factors are rejected
+            print(f"  [warn] combined update failed at frame {i}: {str(e)[:60]}; IMU only", flush=True)
+            for t_ in touched:
+                if vv_all.exists(lm_key(t_)):
+                    active.pop(t_, None)
+            try:
+                upd(g_imu_only, vals_imu_only, imu_ts)
+            except Exception as e2:   # the smoother itself is broken: stop, keep what was harvested (restart.py resumes later)
+                print(f"VIOISAM_STOPPED frame {i} t={ts[i]:.3f}: {str(e2)[:60]}", flush=True)
+                stopped = True
+                break
+        _pred.clear()
+    elif gf_all.size():
         try:
-            upd(gf_all, vv_all, {lm_key(t_): ts[i] for t_ in touched})
+            if a.kf_dt > 0:   # stamp only newborns; existing landmarks keep their birth time
+                born = [t_ for t_ in touched if vv_all.exists(lm_key(t_))]
+                upd(gf_all, vv_all, {lm_key(t_): ts[i] for t_ in born})
+                for t_ in born:
+                    lm_birth[t_] = ts[i]
+            else:
+                upd(gf_all, vv_all, {lm_key(t_): ts[i] for t_ in touched})
             for t_ in touched:
                 lm_last_ts[t_] = ts[i]
         except Exception as e:
@@ -437,36 +638,68 @@ for i in range(1, n):
             j = pending.pop(0)
             try:
                 sol_out[j] = est_pose(X(j))
+                if a.kf_dt > 0:
+                    kf_state[j] = (np.asarray(est_vec(V(j))), est_bias(B(j)))
             except Exception:
                 pass
+            if lc is not None and j % 10 == 0 and j in sol_out:   # keyframe every 0.5 s
+                add_keyframe(j)
+    frame_diag.append([ts[i], np.linalg.norm(np.asarray(est_vec(V(i)))), gf_all.size(), n_seen_active, n_act,
+                       len(obs_by_frame.get(i, [])), len(active), float(is_static[i])] + [rej[k] for k in REJ]
+                      + [np.linalg.norm(prev_before.translation() - est_pose(X(i - 1)).translation()),   # how far this
+                         np.degrees(np.linalg.norm(gtsam.Rot3.Logmap(prev_before.rotation().between(   # update moved
+                             est_pose(X(i - 1)).rotation()))))])                                          # frame i-1
+    rej = dict.fromkeys(REJ, 0)
     if i % 50 == 0:   # bias getter not wrapped; refresh via full estimate periodically
         bias_est = est_bias(B(i))
     if i % 50 == 0:   # sidecar for the bias-vs-|omega| discriminator (fix 7 diagnostic)
         m_ = (_it >= ts[i] - 0.25) & (_it <= ts[i] + 0.25)
         w_ = float(_gy[m_].mean()) if m_.sum() else 0.0
-        diag_rows.append([ts[i], w_] + np.asarray(bias_est.accelerometer()).tolist())
+        diag_rows.append([ts[i], w_] + np.asarray(bias_est.accelerometer()).tolist() + np.asarray(bias_est.gyroscope()).tolist())
     if i % 200 == 0:
         ba = np.linalg.norm(np.asarray(bias_est.accelerometer()))
         print(f"  frame {i}/{n} lm={n_lm} acc_b={ba:.3f} ({time.time()-t_run:.0f}s)", flush=True)
 
 if a.lag > 0:
-    for j in pending:
+    for j in ([] if stopped else pending):   # after a stop the window's poses are the diverged ones
         try:
             sol_out[j] = est_pose(X(j))
+            if a.kf_dt > 0:
+                kf_state[j] = (np.asarray(est_vec(V(j))), est_bias(B(j)))
         except Exception:
             pass
     get_pose = lambda i_: sol_out.get(i_)
 else:
     est = isam.calculateEstimate()
     get_pose = lambda i_: est.atPose3(X(i_))
-with open(a.out, "w") as fo:
-    for i in range(n):
-        P = get_pose(i)
-        if P is None:
+if a.kf_dt > 0:
+    # densify: every original frame = IMU prediction from its preceding smoothed keyframe
+    dense = {}
+    for j, f0 in enumerate(kf):
+        if j not in sol_out or j not in kf_state:
             continue
-        q = Rotation.from_matrix(P.rotation().matrix()).as_quat()
-        t_ = np.asarray(P.translation())
-        fo.write(f"{int(ts[i]*1e9)} {t_[0]:.6f} {t_[1]:.6f} {t_[2]:.6f} "
-                 f"{q[0]:.9f} {q[1]:.9f} {q[2]:.9f} {q[3]:.9f}\n")
+        vel_, bias_ = kf_state[j]
+        nav0 = gtsam.NavState(sol_out[j], vel_)
+        dense[f0] = sol_out[j]
+        for f in range(f0 + 1, kf[j + 1] if j + 1 < len(kf) else len(ts_all)):
+            dense[f] = imu.preintegrate(ts[j], ts_all[f], bias_).predict(nav0, bias_).pose()
+    get_pose, ts, n = dense.get, ts_all, len(ts_all)
+def write_traj(path, poses):
+    with open(path, "w") as fo:
+        for i in sorted(poses):
+            q = Rotation.from_matrix(poses[i][:3, :3]).as_quat()
+            t_ = poses[i][:3, 3]
+            fo.write(f"{int(ts[i]*1e9)} {t_[0]:.6f} {t_[1]:.6f} {t_[2]:.6f} "
+                     f"{q[0]:.9f} {q[1]:.9f} {q[2]:.9f} {q[3]:.9f}\n")
+
+odo = {i: P.matrix() for i in range(n) if (P := get_pose(i)) is not None}
+if lc is not None:
+    write_traj(a.out + ".odo", odo)                    # odometry alone, for comparison
+    lc.dump(a.out + ".loopdb.pkl")
+    odo = lc.correct(odo)
+    print(f"loop closure: {len(lc.loops)} loops over {len(lc.kfs)} keyframes; {lc.stats}", flush=True)
+write_traj(a.out, odo)
 np.savetxt(a.out + ".biasdiag", np.array(diag_rows))
-print(f"VIOISAM_DONE {n} frames, {n_lm} landmarks, {time.time()-t_run:.0f}s", flush=True)
+np.savetxt(a.out + ".framediag", np.array(frame_diag), fmt="%.4f")
+np.savetxt(a.out + ".birthdiag", np.array(birth_diag), fmt="%.4f")
+print(f"VIOISAM_DONE {n} frames, {n_lm} landmarks, {n_reanchor} re-anchors, {time.time()-t_run:.0f}s", flush=True)
