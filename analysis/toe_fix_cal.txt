@@ -1,0 +1,13 @@
+R_01_easy 0.187
+R_02_easy 0.219
+R_03_easy -0.060
+R_04_medium 0.270
+R_05_medium 0.119
+R_06_medium 0.197
+R_07_medium 0.215
+R_08_hard 0.090
+R_09_hard 0.141
+R_10_hard 0.190
+R_11_5cp 0.481
+R_12_10cp 0.451
+R_13_15cp 0.465

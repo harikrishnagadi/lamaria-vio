@@ -57,6 +57,8 @@ ap.add_argument("--min_obs", type=int, default=3, help="shortest track kept (vie
 ap.add_argument("--max_lm", type=int, default=150, help="new landmarks per keyframe (subsampled tracks)")
 ap.add_argument("--stereo", type=float, default=0, help="also match cam0 with cam1 in each keyframe, kept within this many px "
                 "of the factory epipolar line (0 = off): the 2-camera baseline gives the solve metric scale without acceleration")
+ap.add_argument("--toe", type=float, default=0, help="rotate cam1 by this many deg about the toe-in axis (normal to the "
+                "baseline and its optical axis); per walk, GT-free from analysis/stereo_depth.py with the same --calib")
 ap.add_argument("--ext_segments", type=int, default=0, help="pass mode: estimate each camera's rotation in this many equal "
                 "time segments of the walk (visloc-rs: 8; the glasses flex over a recording); 0 = factory rotations")
 ap.add_argument("--ext_seg_sigma", type=float, default=0.05, help="rotation change between consecutive segments (deg)")
@@ -85,6 +87,10 @@ imu.t = imu.t - cal[0] * 1e-3
 imu_warm = IMUHandler(f"{base}/imu_rect.txt" if a.imu_rect else f"{base}/imu.txt", noise=NOISE[:3] + (10 * NOISE[3],))
 imu_warm.t = imu.t
 inv = np.linalg.inv
+if a.toe:   # the glasses' frame flexes per walk; same rotation as analysis/stereo_depth.py's TOE_FIX
+    ax = np.cross([0, 0, 1.0], inv(inv(Tbc[0]) @ Tbc[1])[:3, 3])
+    Tbc[1] = Tbc[1] @ np.block([[cv2.Rodrigues(ax / np.linalg.norm(ax) * np.radians(a.toe))[0], np.zeros((3, 1))],
+                                [np.zeros((1, 3)), np.ones((1, 1))]])
 
 # ---- SIFT on each keyframe's two images (cached next to the run; from window_sift.py) ----
 if a.sift:
@@ -137,7 +143,7 @@ def components():
 
 
 cache = a.run + (f".sift{a.sift}c{a.contrast}m{a.min_obs}" if a.sift else "") + f".tracks{'_'.join(map(str, a.offsets))}" \
-    + (f"s{a.stereo:g}" if a.stereo else "") + ".r.pkl"   # depends only on the run, features, offsets and stereo; .r: with each set's root
+    + (f"s{a.stereo:g}" if a.stereo else "") + (f"t{a.toe:g}" if a.toe and a.stereo else "") + ".r.pkl"   # depends only on the run, features, offsets and stereo; .r: with each set's root
 T01 = inv(Tbc[0]) @ Tbc[1]   # cam1 -> cam0: X0 = R X1 + t
 E01 = np.cross(np.eye(3), T01[:3, 3]) @ T01[:3, :3]   # [t]x R: x0^T E x1 = 0 in normalised coordinates
 try:
