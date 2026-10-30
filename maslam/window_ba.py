@@ -69,7 +69,10 @@ ap.add_argument("--ext_seg_sigma", type=float, default=0.05, help="rotation chan
 ap.add_argument("--ext_sigma", type=float, default=0.5, help="prior on each segment's rotation correction (deg)")
 ap.add_argument("--causal", action="store_true", help="windows mode, online: each window's tracks come only from matches "
                 "among keyframes up to its end; writes .causal, each frame = its VIO pose carried on the newest window "
-                "that had finished computing by then (one solver thread, measured wall time)")
+                "that had finished computing by then (one solver thread, measured wall time; a solver that falls behind "
+                "skips to the newest window, as a live system would)")
+ap.add_argument("--anchor", type=float, default=0, help="--causal: the live correction is the mean over the window's "
+                "keyframes in its last this many seconds (0 = its newest keyframe only, the least constrained one)")
 ap.add_argument("--revisits", help="second pass: revisit matches (revisit.py's .revisits.npz) join the tracks; start it "
                 "from revisit.py's loop-corrected trajectory (--init), or the revisit observations fail the checks")
 a = ap.parse_args()
@@ -471,7 +474,9 @@ while True:
         first_T.setdefault(k, est_T[k])
     # one solver thread: a window starts once its data exists and the previous one is done
     t_ready = max(w_end, wins[-1][0] if wins else -np.inf) + time.time() - t_win
-    wins.append((t_ready, w_end, est_T[last] @ inv(odo[last])))
+    Cs_ = [est_T[k] @ inv(odo[k]) for k in ks if kt[k] >= kt[last] - a.anchor]
+    C = np.eye(4); C[:3, :3] = Rot.from_matrix([c[:3, :3] for c in Cs_]).mean().as_matrix(); C[:3, 3] = np.mean([c[:3, 3] for c in Cs_], 0)
+    wins.append((t_ready, w_end, C))
     n_win += 1
     bg, ba = np.asarray(est_b[last].gyroscope()), np.asarray(est_b[last].accelerometer())
     print(f"window {n_win} t={w_end - kt[0]:.0f}s kfs {len(ks)} lm {n_lm} gyro bias {np.round(bg * 1e4, 1)}e-4 accel bias {np.round(ba, 3)} "
@@ -479,6 +484,8 @@ while True:
     if last >= n - 1:
         break
     w_end += a.every
+    if a.causal:   # behind: the newest window end the solver can start on (data up to it exists)
+        w_end = max(w_end, kt[0] + a.every * np.floor((t_ready - kt[0]) / a.every))
 
 np.savez(a.out + ".states.npz", t=kt, T=np.array([est_T[k] for k in range(n)]), v=np.array([est_v[k] for k in range(n)]),
          b=np.array([np.r_[est_b[k].accelerometer(), est_b[k].gyroscope()] for k in range(n)]))   # last window's states, for --init
