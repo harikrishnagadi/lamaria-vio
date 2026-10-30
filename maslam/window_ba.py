@@ -40,6 +40,7 @@ ap.add_argument("--odo_trust", help="analysis/trust_predict.py's per-keyframe pr
                 "keyframe gets translation sigma = predicted error / sqrt(3) per axis (rotation keeps --odo_sigma's)")
 ap.add_argument("--tri_px", type=float, default=4.0, help="triangulation gate: max reprojection error with the current poses")
 ap.add_argument("--px", type=float, default=1.0, help="pixel noise of a keypoint")
+ap.add_argument("--abrw", type=float, default=DEFAULT_NOISE[2], help="accel bias random walk (m/s^2/sqrt(s)); on a straight walk a wandering accel bias trades against scale")
 ap.add_argument("--warmup", type=float, default=0.0, help="seconds after the start with a 10x looser gyro bias random walk (device warming up)")
 ap.add_argument("--loop_rot_sigma", type=float, default=None, help="--loops_inplace: loop rotation sigma (rad); loose = translation only")
 ap.add_argument("--loops_inplace", action="store_true", help="close v4's stored loops (loopdb) over the window trajectory with LoopCloser's pose graph, in place (all outputs)")
@@ -77,10 +78,11 @@ for c in (0, 1):
     T = np.array(y["Tic"], float)
     Rd = cv2.Rodrigues(np.deg2rad(cal[1 + 3 * c: 4 + 3 * c]))[0]
     Tbc[c] = np.block([[Rd @ T[:3, :3], (Rd @ T[:3, 3])[:, None]], [np.zeros((1, 3)), np.ones((1, 1))]])
-imu = IMUHandler(f"{base}/imu_rect.txt" if a.imu_rect else f"{base}/imu.txt", noise=DEFAULT_NOISE)
+NOISE = DEFAULT_NOISE[:2] + (a.abrw, DEFAULT_NOISE[3])
+imu = IMUHandler(f"{base}/imu_rect.txt" if a.imu_rect else f"{base}/imu.txt", noise=NOISE)
 imu.t = imu.t - cal[0] * 1e-3
 # shortcut: a step from 10x to 1x at --warmup s, not visloc-rs's decay; upgrade if warm-up helps on the dev walks
-imu_warm = IMUHandler(f"{base}/imu_rect.txt" if a.imu_rect else f"{base}/imu.txt", noise=DEFAULT_NOISE[:3] + (10 * DEFAULT_NOISE[3],))
+imu_warm = IMUHandler(f"{base}/imu_rect.txt" if a.imu_rect else f"{base}/imu.txt", noise=NOISE[:3] + (10 * NOISE[3],))
 imu_warm.t = imu.t
 inv = np.linalg.inv
 
