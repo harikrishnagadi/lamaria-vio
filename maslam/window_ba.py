@@ -57,6 +57,8 @@ ap.add_argument("--min_obs", type=int, default=3, help="shortest track kept (vie
 ap.add_argument("--max_lm", type=int, default=150, help="new landmarks per keyframe (subsampled tracks)")
 ap.add_argument("--stereo", type=float, default=0, help="also match cam0 with cam1 in each keyframe, kept within this many px "
                 "of the factory epipolar line (0 = off): the 2-camera baseline gives the solve metric scale without acceleration")
+ap.add_argument("--stereo_zmax", type=float, default=0, help="keep stereo matches nearer than this (m, 0 = all): far "
+                "stereo depth mostly measures the rig's toe-in error (1% scale at 18 m per 0.004 deg), not depth")
 ap.add_argument("--toe", type=float, default=0, help="rotate cam1 by this many deg about the toe-in axis (normal to the "
                 "baseline and its optical axis); per walk, GT-free from analysis/stereo_depth.py with the same --calib")
 ap.add_argument("--toe_schedule", help="file of 't_s toe_deg' rows (t from the walk's first keyframe): cam1 toe-in "
@@ -150,7 +152,7 @@ def components():
 
 
 cache = a.run + (f".sift{a.sift}c{a.contrast}m{a.min_obs}" if a.sift else "") + f".tracks{'_'.join(map(str, a.offsets))}" \
-    + (f"s{a.stereo:g}" if a.stereo else "") + (f"t{a.toe:g}" if a.toe and a.stereo else "") + ".r.pkl"   # depends only on the run, features, offsets and stereo; .r: with each set's root
+    + (f"s{a.stereo:g}" if a.stereo else "") + (f"t{a.toe:g}" if a.toe and a.stereo else "") + (f"z{a.stereo_zmax:g}" if a.stereo_zmax and a.stereo else "") + ".r.pkl"   # depends only on the run, features, offsets and stereo; .r: with each set's root
 T01 = inv(Tbc[0]) @ Tbc[1]   # cam1 -> cam0: X0 = R X1 + t
 E01 = np.cross(np.eye(3), T01[:3, 3]) @ T01[:3, :3]   # [t]x R: x0^T E x1 = 0 in normalised coordinates
 try:
@@ -196,7 +198,12 @@ except FileNotFoundError:
                 l0, l1 = x1 @ E01.T, x0 @ E01   # epipolar lines in image 0 and image 1
                 r = np.einsum("ij,ij->i", x0, l0)
                 sampson = r ** 2 / (l0[:, 0] ** 2 + l0[:, 1] ** 2 + l1[:, 0] ** 2 + l1[:, 1] ** 2)
-                for m, ok in zip(good, np.sqrt(sampson) * Ks[0][0, 0] < a.stereo):
+                keep = np.sqrt(sampson) * Ks[0][0, 0] < a.stereo
+                if a.stereo_zmax:   # depth in cam0 from the pair (normalised coordinates, cam1 -> cam0 = T01)
+                    Xh = cv2.triangulatePoints(np.eye(3, 4), inv(T01)[:3], x0[:, :2].T, x1[:, :2].T)
+                    z = Xh[2] / Xh[3]
+                    keep &= (z > 0.3) & (z < a.stereo_zmax)
+                for m, ok in zip(good, keep):
                     if ok:
                         union((j, 0, m.queryIdx), (j, 1, m.trainIdx))
                         n_stereo += 1
