@@ -5,12 +5,21 @@
 
 usage: python stereo_depth.py <scratch dir> <tag> <seq> <calib.npy|none> [segment s]
 """
+import os
 import pickle
 import sys
 
 import cv2
 import numpy as np
 import yaml
+
+
+
+def toe_rot(b1, deg):
+    """rotation of cam1 by deg about the toe-in axis: normal to the baseline b1 (in cam1) and the optical axis"""
+    ax = np.cross([0, 0, 1.0], b1)
+    return cv2.Rodrigues(ax / np.linalg.norm(ax) * np.radians(deg))[0]
+
 
 sd, r, q, calf = sys.argv[1:5]
 seg = float(sys.argv[5]) if len(sys.argv) > 5 else 0
@@ -25,6 +34,10 @@ for c in (0, 1):   # as window_ba.py builds them
     Rd = cv2.Rodrigues(np.deg2rad(cal[1 + 3 * c: 4 + 3 * c]))[0]
     Tbc[c] = np.block([[Rd @ T[:3, :3], (Rd @ T[:3, 3])[:, None]], [np.zeros((1, 3)), np.ones((1, 1))]])
 T01 = np.linalg.inv(Tbc[0]) @ Tbc[1]   # cam1 -> cam0
+if os.environ.get("TOE_FIX"):   # rotate cam1 about the axis normal to the baseline and its optical axis (the toe-in axis)
+    b1 = np.linalg.inv(T01)[:3, 3]
+    Tbc[1] = Tbc[1] @ np.block([[toe_rot(b1, float(os.environ["TOE_FIX"])), np.zeros((3, 1))], [np.zeros((1, 3)), np.ones((1, 1))]])
+    T01 = np.linalg.inv(Tbc[0]) @ Tbc[1]
 B = np.linalg.norm(T01[:3, 3])
 E01 = np.cross(np.eye(3), T01[:3, 3]) @ T01[:3, :3]
 P0 = Ks[0] @ np.eye(3, 4)
