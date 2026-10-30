@@ -63,7 +63,7 @@ def toe_T(deg):
 Tbc[1] = Tbc[1] @ toe_T(float(toe))
 st = np.load(f"{sd}/f3p_{ts}.txt.states.npz"); kt = st["t"]
 lm = np.load(f"{sd}/f3p_{ts}.txt.lms.npz"); obs, X = lm["obs"], lm["X"]
-feats = pickle.load(open(f"{sd}/bzr_{tm.lstrip('bzr')}.txt.sift1500c0.01.pkl", "rb"))
+feats = pickle.load(open(f"{sd}/bzr_{tm.removeprefix('bzr')}.txt.sift1500c0.01.pkl", "rb"))
 print(f"  image size from principal points: cam0 c=({Ks[0][0, 2]:.0f},{Ks[0][1, 2]:.0f}) f {Ks[0][0, 0]:.0f} | "
       f"cam1 c=({Ks[1][0, 2]:.0f},{Ks[1][1, 2]:.0f}) f {Ks[1][0, 0]:.0f}")
 res, uv, z = np.zeros(len(obs)), np.zeros((len(obs), 2)), np.zeros(len(obs))
