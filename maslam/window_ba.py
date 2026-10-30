@@ -59,6 +59,8 @@ ap.add_argument("--stereo", type=float, default=0, help="also match cam0 with ca
                 "of the factory epipolar line (0 = off): the 2-camera baseline gives the solve metric scale without acceleration")
 ap.add_argument("--toe", type=float, default=0, help="rotate cam1 by this many deg about the toe-in axis (normal to the "
                 "baseline and its optical axis); per walk, GT-free from analysis/stereo_depth.py with the same --calib")
+ap.add_argument("--toe_schedule", help="file of 't_s toe_deg' rows (t from the walk's first keyframe): cam1 toe-in "
+                "through the walk, fixed, interpolated per keyframe; GT-free from analysis/stereo_depth.py segments")
 ap.add_argument("--ext_segments", type=int, default=0, help="pass mode: estimate each camera's rotation in this many equal "
                 "time segments of the walk (visloc-rs: 8; the glasses flex over a recording); 0 = factory rotations")
 ap.add_argument("--ext_seg_sigma", type=float, default=0.05, help="rotation change between consecutive segments (deg)")
@@ -87,10 +89,15 @@ imu.t = imu.t - cal[0] * 1e-3
 imu_warm = IMUHandler(f"{base}/imu_rect.txt" if a.imu_rect else f"{base}/imu.txt", noise=NOISE[:3] + (10 * NOISE[3],))
 imu_warm.t = imu.t
 inv = np.linalg.inv
+TOE_AX = np.cross([0, 0, 1.0], inv(inv(Tbc[0]) @ Tbc[1])[:3, 3]); TOE_AX /= np.linalg.norm(TOE_AX)
+
+
+def toe_T(deg):   # cam1 rotated about the toe-in axis (normal to the baseline and its optical axis)
+    return np.block([[cv2.Rodrigues(TOE_AX * np.radians(deg))[0], np.zeros((3, 1))], [np.zeros((1, 3)), np.ones((1, 1))]])
+
+
 if a.toe:   # the glasses' frame flexes per walk; same rotation as analysis/stereo_depth.py's TOE_FIX
-    ax = np.cross([0, 0, 1.0], inv(inv(Tbc[0]) @ Tbc[1])[:3, 3])
-    Tbc[1] = Tbc[1] @ np.block([[cv2.Rodrigues(ax / np.linalg.norm(ax) * np.radians(a.toe))[0], np.zeros((3, 1))],
-                                [np.zeros((1, 3)), np.ones((1, 1))]])
+    Tbc[1] = Tbc[1] @ toe_T(a.toe)
 
 # ---- SIFT on each keyframe's two images (cached next to the run; from window_sift.py) ----
 if a.sift:
@@ -222,6 +229,11 @@ NOISE_PX = gtsam.noiseModel.Robust.Create(gtsam.noiseModel.mEstimator.Huber.Crea
 gK = {c: gtsam.Cal3_S2(Ks[c][0, 0], Ks[c][1, 1], 0.0, Ks[c][0, 2], Ks[c][1, 2]) for c in (0, 1)}
 gB = {c: gtsam.Pose3(Tbc[c]) for c in (0, 1)}
 kt = np.array([k["t"] for k in kfs])
+if a.toe_schedule:   # on top of --toe; shortcut: triangulation and the stereo gate keep the fixed cam1, fine within ~0.2 deg
+    ts_, toes_ = np.loadtxt(a.toe_schedule, ndmin=2).T
+    gBk = {(k, 1): gtsam.Pose3(Tbc[1] @ toe_T(np.interp(kt[k] - kt[0], ts_, toes_))) for k in range(len(kt))}
+else:
+    gBk = {}
 odo = {k: kfs[k]["T"] for k in range(n)}
 est_T = {}                     # latest estimate per keyframe
 est_v, est_b = {}, {}
@@ -341,7 +353,7 @@ while True:
                 ok = []
                 for k, c, f in lm_obs[ti]:
                     try:
-                        Pc = r.atPose3(Cs(k, c)) if EXT else r.atPose3(X(k)).compose(gB[c])
+                        Pc = r.atPose3(Cs(k, c)) if EXT else r.atPose3(X(k)).compose(gBk.get((k, c), gB[c]))
                         uv = gtsam.PinholeCameraCal3_S2(Pc, gK[c]).project(Xw)
                         good = np.linalg.norm(np.asarray(uv) - kfs[k]["v"][c]["qpts"][f]) <= thr
                     except Exception:   # behind the camera (cheirality)
@@ -381,7 +393,7 @@ while True:
             for k, c, f in obs:
                 z = gtsam.Point2(*kfs[k]["v"][c]["qpts"][f])
                 g.add(gtsam.GenericProjectionFactorCal3_S2(z, NOISE_PX, Cs(k, c), L(ti), gK[c]) if EXT else
-                      gtsam.GenericProjectionFactorCal3_S2(z, NOISE_PX, X(k), L(ti), gK[c], gB[c]))
+                      gtsam.GenericProjectionFactorCal3_S2(z, NOISE_PX, X(k), L(ti), gK[c], gBk.get((k, c), gB[c])))
             vals.insert(L(ti), gtsam.Point3(*lm_X[ti]))
         n_lm = len(lm_obs)
         p = gtsam.LevenbergMarquardtParams(); p.setMaxIterations(a.iters)
