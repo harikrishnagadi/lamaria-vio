@@ -8,9 +8,9 @@ ev(){ if [ -d ~/paper/lamaria_data/training/$q/control_points ]; then cp $1 ~/pa
 W="${DEV---imu_rect --calib calib_devA_rect.npy} --offsets 1 2 3 4 6 8 12 16 24 32 48 64 96 128 192 256 --sift 1500 --contrast 0.01 ${EXTRA-}"
 P=$S/f3p_$r.txt
 python window_ba.py $run $q $W --span 0 --iters 30 --init $w --drop 10 3 --out $P > $P.log 2>&1
-ev $P.first v4np
+ev $P.first ${TP-}v4np
 python revisit.py $run $q $P ${CAL---calib calib_devA_rect.npy} --out $P.rv.loop > $P.rv.log 2>&1
 echo "$q $(grep -a 'verified\|loop edges\|moved' $P.rv.log | tr '\n' ' ')"
 if grep -q "^verified 0 image pairs" $P.rv.log; then echo "$q no revisits: final = pass"; exit; fi
 python window_ba.py $run $q $W --span 0 --iters 30 --init $P.rv.loop --drop 10 3 --revisits $P.rv.loop.revisits.npz --out $S/f3r_$r.txt > $S/f3r_$r.log 2>&1
-ev $S/f3r_$r.txt.first v4nr
+ev $S/f3r_$r.txt.first ${TP-}v4nr
