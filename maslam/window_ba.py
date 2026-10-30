@@ -67,6 +67,9 @@ ap.add_argument("--ext_segments", type=int, default=0, help="pass mode: estimate
                 "time segments of the walk (visloc-rs: 8; the glasses flex over a recording); 0 = factory rotations")
 ap.add_argument("--ext_seg_sigma", type=float, default=0.05, help="rotation change between consecutive segments (deg)")
 ap.add_argument("--ext_sigma", type=float, default=0.5, help="prior on each segment's rotation correction (deg)")
+ap.add_argument("--causal", action="store_true", help="windows mode, online: each window's tracks come only from matches "
+                "among keyframes up to its end; writes .causal, each frame = its VIO pose carried on the newest window "
+                "that had finished computing by then (one solver thread, measured wall time)")
 ap.add_argument("--revisits", help="second pass: revisit matches (revisit.py's .revisits.npz) join the tracks; start it "
                 "from revisit.py's loop-corrected trajectory (--init), or the revisit observations fail the checks")
 a = ap.parse_args()
@@ -152,7 +155,8 @@ def components():
 
 
 cache = a.run + (f".sift{a.sift}c{a.contrast}m{a.min_obs}" if a.sift else "") + f".tracks{'_'.join(map(str, a.offsets))}" \
-    + (f"s{a.stereo:g}" if a.stereo else "") + (f"t{a.toe:g}" if a.toe and a.stereo else "") + (f"z{a.stereo_zmax:g}" if a.stereo_zmax and a.stereo else "") + ".r.pkl"   # depends only on the run, features, offsets and stereo; .r: with each set's root
+    + (f"s{a.stereo:g}" if a.stereo else "") + (f"t{a.toe:g}" if a.toe and a.stereo else "") + (f"z{a.stereo_zmax:g}" if a.stereo_zmax and a.stereo else "") \
+    + (".edges" if a.causal else "") + ".r.pkl"   # depends only on the run, features, offsets and stereo; .r: with each set's root
 T01 = inv(Tbc[0]) @ Tbc[1]   # cam1 -> cam0: X0 = R X1 + t
 E01 = np.cross(np.eye(3), T01[:3, 3]) @ T01[:3, :3]   # [t]x R: x0^T E x1 = 0 in normalised coordinates
 try:
@@ -183,9 +187,13 @@ except FileNotFoundError:
                 out.append((i, c, [(m.trainIdx, m.queryIdx) for m, ok in zip(good, inl.ravel()) if ok]))
         return out
     pool = mp.get_context("fork").Pool(a.jobs)
+    edges = []   # --causal: [(i, c, pairs)] per keyframe j, stereo as (j, -1, pairs); unions replayed per window
     for j, res in enumerate(pool.imap(match_kf, range(n), chunksize=4)):   # unions in the serial order; components do not depend on it
+        edges.append([])
         for i, c, pairs in res:
-            for fi, fj in pairs:
+            if a.causal:
+                edges[j].append((i, c, pairs))
+            for fi, fj in pairs if not a.causal else ():
                 union((i, c, fi), (j, c, fj))
             n_pairs += 1
         v0, v1 = kfs[j]["v"].get(0), kfs[j]["v"].get(1)
@@ -203,14 +211,44 @@ except FileNotFoundError:
                     Xh = cv2.triangulatePoints(np.eye(3, 4), inv(T01)[:3], x0[:, :2].T, x1[:, :2].T)
                     z = Xh[2] / Xh[3]
                     keep &= (z > 0.3) & (z < a.stereo_zmax)
-                for m, ok in zip(good, keep):
-                    if ok:
-                        union((j, 0, m.queryIdx), (j, 1, m.trainIdx))
-                        n_stereo += 1
+                st_pairs = [(m.queryIdx, m.trainIdx) for m, ok in zip(good, keep) if ok]
+                n_stereo += len(st_pairs)
+                if a.causal:
+                    edges[j].append((j, -1, st_pairs))
+                for f0, f1 in st_pairs if not a.causal else ():
+                    union((j, 0, f0), (j, 1, f1))
     pool.close()
-    tracks = components()
+    tracks = edges if a.causal else components()
     print(f"stereo: {n_stereo} cam0-cam1 matches", flush=True)
     pickle.dump((tracks, n_pairs), open(cache, "wb"))
+if a.causal:   # tracks are rebuilt per window from these
+    edges, tracks = tracks, []
+    parent, nodes_by_kf, replayed = {}, {}, -1
+
+
+def replay(upto):
+    """--causal: union the matches whose newer keyframe is <= upto, in keyframe order (only the past joins tracks)"""
+    global replayed
+    for j in range(replayed + 1, upto + 1):
+        for i, c, pairs in edges[j]:
+            for fi, fj in pairs:
+                p, q = ((j, 0, fi), (j, 1, fj)) if c < 0 else ((i, c, fi), (j, c, fj))
+                union(p, q)
+                nodes_by_kf.setdefault(p[0], set()).add(p); nodes_by_kf.setdefault(q[0], set()).add(q)
+    replayed = max(replayed, upto)
+
+
+def window_tracks(ks):
+    """--causal: tracks of one window, from its keyframes' nodes, capped per keyframe like the full-walk tracks"""
+    groups = {}
+    for k in ks:
+        for node in nodes_by_kf.get(k, ()):
+            groups.setdefault(find(node), []).append(node)
+    trs = [sorted(v) for v in groups.values() if len(v) >= a.min_obs and len({(k, c) for k, c, _ in v}) == len(v)]
+    by = {}
+    for ti, tr in enumerate(trs):
+        by.setdefault(tr[0][0], []).append(ti)
+    return trs, {ti for ts_ in by.values() for ti in sorted(ts_, key=lambda ti: -len(trs[ti]))[:a.max_lm]}
 if a.revisits:
     rv = np.load(a.revisits)
     parent = {}
@@ -322,7 +360,7 @@ if a.init:   # batch pass after the recording (visloc-rs lamaria_batch_ba.py): o
     print(f"pass from {a.init}{' with its states' if st is not None else ''}", flush=True)
 t_run = time.time()
 w_end = kt[-1] if a.span <= 0 else kt[0] + a.every   # span 0: one window over the whole walk
-n_win = 0
+n_win, wins = 0, []   # wins: (time its result is ready, window end, correction of its newest keyframe)
 while True:
     last = int(np.searchsorted(kt, w_end, side="right")) - 1
     first = 0 if a.span <= 0 else int(np.searchsorted(kt, w_end - a.span))
@@ -343,6 +381,10 @@ while True:
                 est_b[k] = est_b[ref]
             solved.append(k)
     kset = set(ks)
+    t_win = time.time()
+    if a.causal:
+        replay(last)
+        tracks, keep = window_tracks(ks)
     lm_obs, lm_X = {}, {}   # landmark -> observations used, initial point
     for ti in keep:
         obs = [o for o in tracks[ti] if o[0] in kset and (not a.band or o[0] - tracks[ti][0][0] <= a.band)]
@@ -427,6 +469,9 @@ while True:
             break
     for k in ks:
         first_T.setdefault(k, est_T[k])
+    # one solver thread: a window starts once its data exists and the previous one is done
+    t_ready = max(w_end, wins[-1][0] if wins else -np.inf) + time.time() - t_win
+    wins.append((t_ready, w_end, est_T[last] @ inv(odo[last])))
     n_win += 1
     bg, ba = np.asarray(est_b[last].gyroscope()), np.asarray(est_b[last].accelerometer())
     print(f"window {n_win} t={w_end - kt[0]:.0f}s kfs {len(ks)} lm {n_lm} gyro bias {np.round(bg * 1e4, 1)}e-4 accel bias {np.round(ba, 3)} "
@@ -485,3 +530,16 @@ for name, E in outs:
         rows.append([row[0], *P, *(Rz * Rot.from_quat(row[4:8])).as_quat()])
     np.savetxt(a.out + name + ".yaw", np.array(rows), fmt="%.0f" + " %.6f" * 3 + " %.9f" * 4)
 print(f"wrote {a.out} (each keyframe from its last window), {a.out}.first (its first window), and .yaw of each (heading only)", flush=True)
+if a.causal:   # each frame: its own VIO pose, carried on the newest window ready by its timestamp (before the first: VIO alone)
+    t_ready = np.array([w[0] for w in wins])
+    lag = t_ready - np.array([w[1] for w in wins])
+    rows = []
+    for row in odo_f:
+        Tq = np.eye(4)
+        Tq[:3, :3] = Rot.from_quat(row[4:8]).as_matrix(); Tq[:3, 3] = row[1:4]
+        w = int(np.searchsorted(t_ready, row[0] * 1e-9, side="right")) - 1
+        Tc = (wins[w][2] if w >= 0 else np.eye(4)) @ Tq
+        rows.append([row[0], *Tc[:3, 3], *Rot.from_matrix(Tc[:3, :3]).as_quat()])
+    np.savetxt(a.out + ".causal", np.array(rows), fmt="%.0f" + " %.6f" * 3 + " %.9f" * 4)
+    print(f"wrote {a.out}.causal: {len(wins)} windows, result {np.median(lag):.1f} s (median) / {lag.max():.1f} s (max) "
+          f"after the window's end; solver busy {(time.time() - t_run) / (kt[-1] - kt[0]) * 100:.0f}% of the walk", flush=True)
