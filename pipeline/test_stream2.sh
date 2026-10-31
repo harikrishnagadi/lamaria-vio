@@ -11,12 +11,16 @@ seqs=($(cat ~/paper/lamaria_data/test_seqs.txt))
 freegb(){ df -k ~ | awk 'NR==2{print int($4/1048576)}'; }
 prep(){
   s=$1; T0=$(date +%s)
-  until ssh -o BatchMode=yes air "test -f $AIRD/$s/.done -o -f $AIRD/$s/.consumed"; do sleep 60; done
+  ssh -o BatchMode=yes air "test -f $AIRD/$s/.done -o -f $AIRD/$s/.consumed" || return 2   # not downloaded yet (or the Air unreachable): next pass
   if [ ! -s $D/$s/imu.txt ]; then
     sz=$(ssh -o BatchMode=yes air "stat -f%z $AIRD/$s/$s.zip" 2>/dev/null)
     if [ -n "$sz" ]; then
       until [ $(( $(freegb) - sz / 500000000 )) -ge 30 ]; do sleep 60; done   # zip + its unzipped copy
-      mkdir -p $D/$s && scp -q air:$AIRD/$s/aria_calibration.json air:$AIRD/$s/pinhole_calibration.json air:$AIRD/$s/$s.zip $D/$s/   # macOS rsync truncates multi-GB files
+      mkdir -p $D/$s
+      for i in 1 2 3; do   # scp, not macOS rsync (truncates multi-GB files); the link to the Air can reset mid-copy
+        [ "$(stat -f%z $D/$s/$s.zip 2>/dev/null)" = "$sz" ] && break
+        scp -q air:$AIRD/$s/aria_calibration.json air:$AIRD/$s/pinhole_calibration.json air:$AIRD/$s/$s.zip $D/$s/ || sleep 30
+      done
       [ "$(stat -f%z $D/$s/$s.zip 2>/dev/null)" = "$sz" ] || { echo "$s pull failed"; return 1; }
       ssh -o BatchMode=yes air "rm -f $AIRD/$s/$s.zip; touch $AIRD/$s/.consumed"
     fi
@@ -47,16 +51,18 @@ solve(){
   else echo "$(date +%H:%M) $s window_ba failed: $(tail -2 $O/logs/$s.onl.log)"; fi
   rm -rf $D/$s $r.sift*.pkl $r.*.r.pkl $H/${s}_head.vrs; cd $C   # images, caches; trajectories and logs stay
 }
-for s in $seqs; do
-  [ -s $O/slam/$s.txt ] && continue
-  if [ $1 = prep ]; then
-    [ -f $O/work/$s.ready ] && continue
-    while w=0; for f in $O/work/*.ready(N); do [ -s $O/slam/${f:t:r}.txt ] || w=$((w + 1)); done; [ $w -ge 3 ]; do sleep 60; done   # two solving + one waiting
-    prep $s || touch $O/work/$s.failed
-  else
-    mkdir $O/work/$s.lock 2>/dev/null || continue   # claimed by the other solve loop
-    until [ -f $O/work/$s.ready -o -f $O/work/$s.failed ]; do sleep 30; done
-    [ -f $O/work/$s.ready ] && solve $s
-  fi
+while :; do   # passes over the list until every walk is solved; a walk skipped once (pull reset, not yet downloaded) comes back next pass
+  left=0
+  for s in $seqs; do
+    [ -s $O/slam/$s.txt -o -f $O/work/$s.solvefail ] && continue; left=$((left + 1))
+    if [ $1 = prep ]; then
+      [ -f $O/work/$s.ready ] && continue
+      while w=0; for f in $O/work/*.ready(N); do [ -s $O/slam/${f:t:r}.txt ] || w=$((w + 1)); done; [ $w -ge 2 ]; do sleep 60; done   # solving + one waiting
+      prep $s; [ $? -eq 1 ] && echo "$(date +%H:%M) $s prep failed, retried next pass"
+    else
+      [ -f $O/work/$s.ready ] && { solve $s; [ -s $O/slam/$s.txt ] || touch $O/work/$s.solvefail; }
+    fi
+  done
+  [ $left -eq 0 ] && break; sleep 60
 done
 echo "test_stream2 $1 finished $(date)"
