@@ -37,7 +37,7 @@ prep(){
 solve(){
   s=$1; T0=$(date +%s); r=$O/work/bzr_$s.txt
   case $(cat $O/work/$s.serial) in 1WM093701G1276) cal=(--calib calib_devA_rect.npy);; 1WM09370081264) cal=(--calib calib_devB_rect.npy);; *) cal=();; esac   # unknown device: factory
-  while [ $(pgrep -f "[w]indow_ba.py" | wc -l) -ge 2 ]; do sleep 30; done   # two at once: R_04 pair 0.3224/0.3226 vs alone 0.3232, busy 63 vs 58%
+  while pgrep -f "[w]indow_ba.py" > /dev/null; do sleep 30; done   # alone: test walks run 90-94% busy alone, a pair would push them past real time
   conda activate gtsam_tbb; cd $C/maslam
   python window_ba.py $r $s --imu_rect $cal --odo_sigma 0.01 0.02 --offsets 1 2 3 4 6 8 12 16 24 32 48 64 96 128 192 256 \
     --sift 1500 --contrast 0.01 --span 240 --every 8 --causal \
