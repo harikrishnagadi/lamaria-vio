@@ -19,7 +19,8 @@ prep(){
       mkdir -p $D/$s
       for i in 1 2 3; do   # scp, not macOS rsync (truncates multi-GB files); the link to the Air can reset mid-copy
         [ "$(stat -f%z $D/$s/$s.zip 2>/dev/null)" = "$sz" ] && break
-        scp -q air:$AIRD/$s/aria_calibration.json air:$AIRD/$s/pinhole_calibration.json air:$AIRD/$s/$s.zip $D/$s/ || sleep 30
+        h=air-lan; ssh -o BatchMode=yes -o ConnectTimeout=5 air-lan true 2>/dev/null || h=air   # plain LAN when home (Tailscale can fall back to a relay), else Tailscale
+        scp -q $h:$AIRD/$s/aria_calibration.json $h:$AIRD/$s/pinhole_calibration.json $h:$AIRD/$s/$s.zip $D/$s/ || sleep 30
       done
       [ "$(stat -f%z $D/$s/$s.zip 2>/dev/null)" = "$sz" ] || { echo "$s pull failed"; return 1; }
       ssh -o BatchMode=yes air "rm -f $AIRD/$s/$s.zip; touch $AIRD/$s/.consumed"
