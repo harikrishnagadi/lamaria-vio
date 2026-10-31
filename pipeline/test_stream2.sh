@@ -11,9 +11,8 @@ seqs=($(cat ~/paper/lamaria_data/test_seqs.txt))
 freegb(){ df -k ~ | awk 'NR==2{print int($4/1048576)}'; }
 prep(){
   s=$1; T0=$(date +%s)
-  ssh -o BatchMode=yes air "test -f $AIRD/$s/.done -o -f $AIRD/$s/.consumed" || return 2   # not downloaded yet (or the Air unreachable): next pass
   if [ ! -s $D/$s/imu.txt ]; then
-    sz=$(ssh -o BatchMode=yes air "stat -f%z $AIRD/$s/$s.zip" 2>/dev/null)
+    sz=$(ssh -o BatchMode=yes -o ConnectTimeout=8 air "test -f $AIRD/$s/.done && stat -f%z $AIRD/$s/$s.zip" 2>/dev/null)   # the Air has it ready
     if [ -n "$sz" ]; then
       until [ $(( $(freegb) - sz / 500000000 )) -ge 30 ]; do sleep 60; done   # zip + its unzipped copy
       mkdir -p $D/$s
@@ -24,7 +23,8 @@ prep(){
       done
       [ "$(stat -f%z $D/$s/$s.zip 2>/dev/null)" = "$sz" ] || { echo "$s pull failed"; return 1; }
       ssh -o BatchMode=yes air "rm -f $AIRD/$s/$s.zip; touch $AIRD/$s/.consumed"
-    else   # the Air no longer has it (consumed by a run that failed later): straight from ETH
+    else   # the Air does not have it ready, is unreachable, or already handed it over: straight from ETH
+      until [ $(( $(freegb) - $(curl -sIL $B/asl_folder/test/$s.zip | awk 'tolower($1)=="content-length:"{v=$2} END{print int(v/5e8)}' | tr -d '\r') )) -ge 30 ]; do sleep 60; done
       mkdir -p $D/$s; for f in aria pinhole; do [ -s $D/$s/${f}_calibration.json ] || curl -fsS --retry 5 -o $D/$s/${f}_calibration.json $B/${f}_calibrations/test/$s.json; done
       sz=$(curl -sIL $B/asl_folder/test/$s.zip | awk 'tolower($1)=="content-length:"{v=$2} END{print v+0}' | tr -d '\r')
       curl -fsS --retry 5 --retry-delay 10 -C - -o $D/$s/$s.zip $B/asl_folder/test/$s.zip
