@@ -81,6 +81,13 @@ ap.add_argument("--lc_min_gap", type=int, default=64, help="--online_loops: keyf
 ap.add_argument("--lc_dist", type=float, default=15.0, help="--online_loops: horizontal distance of the two keyframes (m)")
 ap.add_argument("--lc_cands", type=int, default=3, help="--online_loops: nearest older keyframes tried per new keyframe")
 ap.add_argument("--lc_gate", type=float, nargs=3, default=[0.3, 0.01, 2.0], metavar=("BASE", "RATE", "MAX_ROT"))
+ap.add_argument("--toe_online", type=float, default=0, help="--causal: measure cam1's toe-in while walking, GT-free as "
+                "analysis/stereo_depth.py (stereo depth vs the windows' motion depth of landmarks with no stereo observation), "
+                "from this many seconds on (0 = off); stereo matches join tracks only once it is measured, and cam1 projects "
+                "with the newest measurement")
+ap.add_argument("--toe_mem", type=float, default=0, help="--toe_online: measure from the last this many seconds (0 = all so far)")
+ap.add_argument("--live_scale", action="store_true", help="--causal: carry the live pose from the newest keyframe with "
+                "Basalt's motion scaled by the window's own scale of it (keyframe path length ratio), not Basalt's scale")
 ap.add_argument("--revisits", help="second pass: revisit matches (revisit.py's .revisits.npz) join the tracks; start it "
                 "from revisit.py's loop-corrected trajectory (--init), or the revisit observations fail the checks")
 a = ap.parse_args()
@@ -242,6 +249,8 @@ def replay(upto):
     global replayed
     for j in range(replayed + 1, upto + 1):
         for i, c, pairs in edges[j]:
+            if c < 0 and a.toe_online and cur_toe is None:   # stereo waits for the toe-in measurement
+                continue
             for fi, fj in pairs:
                 p, q = ((j, 0, fi), (j, 1, fj)) if c < 0 else ((i, c, fi), (j, c, fj))
                 union(p, q)
@@ -284,6 +293,7 @@ print(f"matching: {n_pairs} verified pairs, {len(tracks)} tracks, {len(keep)} ke
 NOISE_PX = gtsam.noiseModel.Robust.Create(gtsam.noiseModel.mEstimator.Huber.Create(1.345), gtsam.noiseModel.Isotropic.Sigma(2, a.px))
 gK = {c: gtsam.Cal3_S2(Ks[c][0, 0], Ks[c][1, 1], 0.0, Ks[c][0, 2], Ks[c][1, 2]) for c in (0, 1)}
 gB = {c: gtsam.Pose3(Tbc[c]) for c in (0, 1)}
+Tbl = dict(Tbc)   # live body->camera: cam1 follows --toe_online's measurement
 kt = np.array([k["t"] for k in kfs])
 if a.toe_schedule:   # on top of --toe; shortcut: triangulation and the stereo gate keep the fixed cam1, fine within ~0.2 deg
     ts_, toes_ = np.loadtxt(a.toe_schedule, ndmin=2).T
@@ -338,7 +348,7 @@ def init_from(k_ref, k):
 def triangulate(obs, T):
     A = []
     for k, c, f in obs:
-        Tcw = inv(T[k] @ Tbc[c]); P = Ks[c] @ Tcw[:3]
+        Tcw = inv(T[k] @ Tbl[c]); P = Ks[c] @ Tcw[:3]
         u, v = kfs[k]["v"][c]["qpts"][f]
         A += [u * P[2] - P[0], v * P[2] - P[1]]
     _, _, Vt = np.linalg.svd(np.array(A)); Xh = Vt[-1]
@@ -346,7 +356,7 @@ def triangulate(obs, T):
         return None
     Xw = Xh[:3] / Xh[3]
     for k, c, f in obs:                       # in front of every camera and reprojecting within tri_px
-        Tcw = inv(T[k] @ Tbc[c]); pc = Tcw[:3, :3] @ Xw + Tcw[:3, 3]
+        Tcw = inv(T[k] @ Tbl[c]); pc = Tcw[:3, :3] @ Xw + Tcw[:3, 3]
         if pc[2] < 0.3 or pc[2] > 150:
             return None
         uv = (Ks[c] @ pc)[:2] / pc[2]
@@ -356,6 +366,65 @@ def triangulate(obs, T):
 
 
 lm_at, lc_edges = {}, []   # --online_loops: (k, c, f) -> landmark in keyframe k's body frame; edges
+cur_toe, toe_rows = None, []   # --toe_online: newest measurement (deg, None until measured); (t, 1/Z_motion, 1/Z_stereo)
+
+
+def toe_measure(new, lm_obs, r):
+    """stereo_depth.py on the new keyframes (stride 2): factory-extrinsic stereo depth of cam0 features vs the window's
+    depth of the same landmark, only landmarks this keyframe does not also see in cam1 (no stereo factor on them)"""
+    P1 = Ks[1] @ inv(T01)[:3]
+    X_of = {}
+    for ti, obs in lm_obs.items():
+        cams = {}
+        for k, c, f in obs:
+            cams.setdefault(k, {})[c] = f
+        for k, cf in cams.items():
+            if 0 in cf and 1 not in cf:
+                X_of[k, cf[0]] = ti
+    for k in new[::2]:
+        v0, v1 = kfs[k]["v"][0], kfs[k]["v"][1]
+        if len(v0["qdesc"]) < 20 or len(v1["qdesc"]) < 20:
+            continue
+        good = [m for m, m2 in (p for p in bf.knnMatch(v0["qdesc"], v1["qdesc"], k=2) if len(p) == 2)
+                if m.distance < 0.8 * m2.distance and (k, m.queryIdx) in X_of]
+        if len(good) < 5:
+            continue
+        p0 = np.float64([v0["qpts"][m.queryIdx] for m in good]); p1 = np.float64([v1["qpts"][m.trainIdx] for m in good])
+        x0 = np.c_[p0, np.ones(len(p0))] @ inv(Ks[0]).T; x1 = np.c_[p1, np.ones(len(p1))] @ inv(Ks[1]).T
+        l0, l1 = x1 @ E01.T, x0 @ E01
+        ok = np.sqrt(np.einsum("ij,ij->i", x0, l0) ** 2 / (l0[:, 0] ** 2 + l0[:, 1] ** 2 + l1[:, 0] ** 2 + l1[:, 1] ** 2)) * Ks[0][0, 0] < 1.5
+        if ok.sum() < 5:
+            continue
+        Xs = cv2.triangulatePoints(Ks[0] @ np.eye(3, 4), P1, p0[ok].T, p1[ok].T); zs = Xs[2] / Xs[3]
+        Tw0 = est_T[k] @ Tbl[0]
+        Xm = np.array([np.asarray(r.atPoint3(L(X_of[k, m.queryIdx]))) for m, o in zip(good, ok) if o])
+        zm = ((Xm - Tw0[:3, 3]) @ Tw0[:3, :3])[:, 2]
+        keep = (zm > 1.0) & (zm < 80) & (zs > 0.3)
+        toe_rows.extend((kt[k], 1 / u, *q0, *q1) for u, q0, q1 in zip(zm[keep], p0[ok][keep], p1[ok][keep]))
+
+
+def toe_off(d, deg):
+    """stereo_depth.py's toe-in-only statistic with cam1 turned by deg: medians of 1/Z_stereo - 1/Z_motion over 10
+    quantile bins of 1/Z_motion, their median (1/m)"""
+    Xs = cv2.triangulatePoints(Ks[0] @ np.eye(3, 4), Ks[1] @ inv(T01 @ toe_T(deg))[:3], d[:, 2:4].T, d[:, 4:6].T)
+    v, u = Xs[3] / Xs[2], d[:, 1]
+    edges_ = np.quantile(u, np.linspace(0, 1, 11))
+    off = [np.median(v[m]) - np.median(u[m]) for lo, hi in zip(edges_[:-1], edges_[1:]) for m in [(u >= lo) & (u < hi)] if m.sum() > 20]
+    return np.median(off) if off else None
+
+
+def toe_fit(d):
+    """the toe-in that zeroes toe_off, as the offline scan (secant from 0 and 0.3 deg); None if it does not settle"""
+    x0, x1 = 0.0, 0.3
+    f0, f1 = toe_off(d, x0), toe_off(d, x1)
+    for _ in range(6):
+        if f0 is None or f1 is None or f1 == f0:
+            return None
+        x0, f0, x1 = x1, f1, x1 - f1 * (x1 - x0) / (f1 - f0)
+        f1 = toe_off(d, x1)
+        if f1 is not None and abs(x1 - x0) < 1e-3:
+            break
+    return x1 if f1 is not None and abs(x1) < 2 else None
 
 
 def lc_verify(ka, ca, kb, cb):
@@ -378,7 +447,7 @@ def lc_verify(ka, ca, kb, cb):
         return None
     mask = mask.ravel().astype(bool)
     _, R_est, _, _ = cv2.recoverPose(E, pa[mask], pb[mask], np.eye(3))
-    R_ba = (est_T[kb] @ Tbc[cb])[:3, :3].T @ (est_T[ka] @ Tbc[ca])[:3, :3]
+    R_ba = (est_T[kb] @ Tbl[cb])[:3, :3].T @ (est_T[ka] @ Tbl[ca])[:3, :3]
     return m[mask] if np.degrees(np.arccos(np.clip((np.trace(R_est.T @ R_ba) - 1) / 2, -1, 1))) <= 10 else None
 
 
@@ -395,7 +464,7 @@ def lc_edge(k3, c3, f3, k2, c2, f2):
         return None
     rvec, tvec = cv2.solvePnPRefineLM(P3[inl[:, 0]], P2[inl[:, 0]], Ks[c2], None, rvec, tvec)
     Tcw = np.eye(4); Tcw[:3, :3] = cv2.Rodrigues(rvec)[0]; Tcw[:3, 3] = tvec.ravel()
-    rel = inv(Tcw) @ inv(Tbc[c2])
+    rel = inv(Tcw) @ inv(Tbl[c2])
     dev = inv(inv(est_T[k3]) @ est_T[k2]) @ rel
     if np.linalg.norm(dev[:3, 3]) > a.lc_gate[0] + a.lc_gate[1] * abs(kt[k2] - kt[k3]) or \
             np.degrees(np.linalg.norm(Rot.from_matrix(dev[:3, :3]).as_rotvec())) > a.lc_gate[2]:
@@ -414,7 +483,7 @@ def close_loops(new):
         for ka in old[np.argsort(d)[:a.lc_cands]][np.sort(d)[:a.lc_cands] < a.lc_dist].tolist():
             for ca in (0, 1):
                 for cb in (0, 1):
-                    if (est_T[ka] @ Tbc[ca])[:3, 2] @ (est_T[kb] @ Tbc[cb])[:3, 2] < np.cos(np.radians(60)):
+                    if (est_T[ka] @ Tbl[ca])[:3, 2] @ (est_T[kb] @ Tbl[cb])[:3, 2] < np.cos(np.radians(60)):
                         continue
                     m = lc_verify(ka, ca, kb, cb)
                     if m is None:
@@ -459,7 +528,7 @@ if a.init:   # batch pass after the recording (visloc-rs lamaria_batch_ba.py): o
     print(f"pass from {a.init}{' with its states' if st is not None else ''}", flush=True)
 t_run = time.time()
 w_end = kt[-1] if a.span <= 0 else kt[0] + a.every   # span 0: one window over the whole walk
-n_win, wins, lc_done = 0, [], -1   # wins: (time its result is ready, window end, correction of its newest keyframe)
+n_win, wins, lc_done, toe_done = 0, [], -1, -1   # wins: (time its result is ready, window end, correction of its newest keyframe)
 while True:
     last = int(np.searchsorted(kt, w_end, side="right")) - 1
     first = 0 if a.span <= 0 else int(np.searchsorted(kt, w_end - a.span))
@@ -568,6 +637,14 @@ while True:
             break
     for k in ks:
         first_T.setdefault(k, est_T[k])
+    if a.toe_online and r is not None:
+        toe_measure(list(range(toe_done + 1, last + 1)), lm_obs, r)
+        toe_done = last
+        d = np.array(toe_rows).reshape(-1, 6)
+        d = d[d[:, 0] >= kt[last] - a.toe_mem] if a.toe_mem else d
+        if kt[last] - kt[0] >= a.toe_online and len(d) >= 300 and (t_ := toe_fit(d)) is not None:
+            cur_toe = t_
+            Tbl[1] = Tbc[1] @ toe_T(cur_toe); gB[1] = gtsam.Pose3(Tbl[1])   # the next windows project cam1 with it
     n_lc = 0
     if a.online_loops and r is not None:
         for ti in lm_obs:
@@ -580,11 +657,14 @@ while True:
     t_ready = max(w_end, wins[-1][0] if wins else -np.inf) + time.time() - t_win
     Cs_ = [est_T[k] @ inv(odo[k]) for k in ks if kt[k] >= kt[last] - a.anchor]
     C = np.eye(4); C[:3, :3] = Rot.from_matrix([c[:3, :3] for c in Cs_]).mean().as_matrix(); C[:3, 3] = np.mean([c[:3, 3] for c in Cs_], 0)
-    wins.append((t_ready, w_end, C))
+    # --live_scale: the window's scale of Basalt's motion (its keyframe path over Basalt's), for the stretch after `last`
+    sc = sum(np.linalg.norm(est_T[k][:3, 3] - est_T[k - 1][:3, 3]) for k in ks[1:]) / \
+        max(sum(np.linalg.norm(odo[k][:3, 3] - odo[k - 1][:3, 3]) for k in ks[1:]), 1e-9) if a.live_scale else 1.0
+    wins.append((t_ready, w_end, C, est_T[last], odo[last], sc))
     n_win += 1
     bg, ba = np.asarray(est_b[last].gyroscope()), np.asarray(est_b[last].accelerometer())
     print(f"window {n_win} t={w_end - kt[0]:.0f}s kfs {len(ks)} lm {n_lm} gyro bias {np.round(bg * 1e4, 1)}e-4 accel bias {np.round(ba, 3)} "
-          f"{f'loops +{n_lc} ({len(lc_edges)}) ' if a.online_loops else ''}({time.time() - t_run:.0f}s)", flush=True)
+          f"{f'loops +{n_lc} ({len(lc_edges)}) ' if a.online_loops else ''}{f'toe {cur_toe if cur_toe is None else round(cur_toe, 3)} ' if a.toe_online else ''}({time.time() - t_run:.0f}s)", flush=True)
     if last >= n - 1:
         break
     w_end += a.every
@@ -649,7 +729,11 @@ if a.causal:   # each frame: its own VIO pose, carried on the newest window read
         Tq = np.eye(4)
         Tq[:3, :3] = Rot.from_quat(row[4:8]).as_matrix(); Tq[:3, 3] = row[1:4]
         w = int(np.searchsorted(t_ready, row[0] * 1e-9, side="right")) - 1
-        Tc = (wins[w][2] if w >= 0 else np.eye(4)) @ Tq
+        if w >= 0 and a.live_scale:   # the newest keyframe's estimate, then Basalt's motion since it at the window's scale
+            D = inv(wins[w][4]) @ Tq; D[:3, 3] *= wins[w][5]
+            Tc = wins[w][3] @ D
+        else:
+            Tc = (wins[w][2] if w >= 0 else np.eye(4)) @ Tq
         rows.append([row[0], *Tc[:3, 3], *Rot.from_matrix(Tc[:3, :3]).as_quat()])
     np.savetxt(a.out + ".causal", np.array(rows), fmt="%.0f" + " %.6f" * 3 + " %.9f" * 4)
     print(f"wrote {a.out}.causal: {len(wins)} windows, result {np.median(lag):.1f} s (median) / {lag.max():.1f} s (max) "
