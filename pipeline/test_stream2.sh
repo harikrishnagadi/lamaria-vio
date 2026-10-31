@@ -1,8 +1,8 @@
 #!/bin/zsh
-# test_stream2.sh prep|solve: test_stream.sh split in two loops that overlap on this Mac (run one of each):
+# test_stream2.sh prep|solve: test_stream.sh split in loops that overlap on this Mac (one prep, two solve):
 #   prep:  pull from the Air (zip deleted there) -> prepare_seq -> factory IMU rectification -> Basalt -> vio_to_db -> work/<seq>.ready
 #          (stays at most one walk ahead of solve, and keeps >= 30 GB free here)
-#   solve: frozen LS online config, alone among window_ba runs (its real-time accounting is measured) -> slam/<seq>.txt, then cleanup
+#   solve: frozen LS online config, at most two window_ba runs at once (walks over 90% solver busy are rerun alone) -> slam/<seq>.txt, then cleanup
 # every step skips when its output exists, so either loop can be restarted
 AIRD=/Volumes/SSD/lamaria_data/test; B=https://cvg-data.inf.ethz.ch/lamaria
 D=~/paper/lamaria_data/training; C=~/paper/lamaria_code; O=$C/results/test; H=~/paper/lamaria_data/vrs_head; mkdir -p $O/slam $O/work $O/logs
@@ -37,7 +37,7 @@ prep(){
 solve(){
   s=$1; T0=$(date +%s); r=$O/work/bzr_$s.txt
   case $(cat $O/work/$s.serial) in 1WM093701G1276) cal=(--calib calib_devA_rect.npy);; 1WM09370081264) cal=(--calib calib_devB_rect.npy);; *) cal=();; esac   # unknown device: factory
-  while pgrep -f "[w]indow_ba.py" > /dev/null; do sleep 30; done
+  while [ $(pgrep -f "[w]indow_ba.py" | wc -l) -ge 2 ]; do sleep 30; done   # two at once: R_04 pair 0.3224/0.3226 vs alone 0.3232, busy 63 vs 58%
   conda activate gtsam_tbb; cd $C/maslam
   python window_ba.py $r $s --imu_rect $cal --odo_sigma 0.01 0.02 --offsets 1 2 3 4 6 8 12 16 24 32 48 64 96 128 192 256 \
     --sift 1500 --contrast 0.01 --span 240 --every 8 --causal \
@@ -51,9 +51,10 @@ for s in $seqs; do
   [ -s $O/slam/$s.txt ] && continue
   if [ $1 = prep ]; then
     [ -f $O/work/$s.ready ] && continue
-    while [ $(ls $O/work/*.ready 2>/dev/null | while read f; do b=${f:t:r}; [ -s $O/slam/$b.txt ] || echo $b; done | wc -l) -ge 2 ]; do sleep 60; done   # solving + one waiting
+    while w=0; for f in $O/work/*.ready(N); do [ -s $O/slam/${f:t:r}.txt ] || w=$((w + 1)); done; [ $w -ge 3 ]; do sleep 60; done   # two solving + one waiting
     prep $s || touch $O/work/$s.failed
   else
+    mkdir $O/work/$s.lock 2>/dev/null || continue   # claimed by the other solve loop
     until [ -f $O/work/$s.ready -o -f $O/work/$s.failed ]; do sleep 30; done
     [ -f $O/work/$s.ready ] && solve $s
   fi
