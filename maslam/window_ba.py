@@ -38,6 +38,8 @@ ap.add_argument("--odo_sigma", type=float, nargs=2, default=None, metavar=("ROT"
                 help="v4 relative motion between consecutive keyframes as a soft factor (rad, m per 0.5 s step)")
 ap.add_argument("--odo_trust", help="analysis/trust_predict.py's per-keyframe predicted v4 step error: the odo link into a "
                 "keyframe gets translation sigma = predicted error / sqrt(3) per axis (rotation keeps --odo_sigma's)")
+ap.add_argument("--odo_loose", type=float, default=None, help="--toe_online: odo link translation sigma once the toe-in is "
+                "measured (stereo then sets scale); --odo_sigma's until then, where the IMU alone would have to")
 ap.add_argument("--tri_px", type=float, default=4.0, help="triangulation gate: max reprojection error with the current poses")
 ap.add_argument("--px", type=float, default=1.0, help="pixel noise of a keypoint")
 ap.add_argument("--abrw", type=float, default=DEFAULT_NOISE[2], help="accel bias random walk (m/s^2/sqrt(s)); on a straight walk a wandering accel bias trades against scale")
@@ -594,7 +596,7 @@ while True:
                 pim = (imu_warm if kt[k] - kt[0] < a.warmup else imu).preintegrate(kt[k - 1], kt[k], est_b[k - 1])
                 g.add(gtsam.CombinedImuFactor(X(k - 1), V(k - 1), X(k), V(k), B(k - 1), B(k), pim))
                 if a.odo_sigma:   # v4's dense short-term tracking: local shape and scale; loose in rotation so its drift can be undone
-                    st_ = trust.get(k, a.odo_sigma[1] * np.sqrt(3)) / np.sqrt(3) if a.odo_trust else a.odo_sigma[1]
+                    st_ = trust.get(k, a.odo_sigma[1] * np.sqrt(3)) / np.sqrt(3) if a.odo_trust else a.odo_loose if a.odo_loose and cur_toe is not None else a.odo_sigma[1]
                     g.add(gtsam.BetweenFactorPose3(X(k - 1), X(k), gtsam.Pose3(inv(odo[k - 1]) @ odo[k]),
                                                    gtsam.noiseModel.Diagonal.Sigmas(np.r_[a.odo_sigma[0] * np.ones(3), st_ * np.ones(3)])))
             for c in (0, 1) if EXT else ():
