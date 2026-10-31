@@ -73,6 +73,14 @@ ap.add_argument("--causal", action="store_true", help="windows mode, online: eac
                 "skips to the newest window, as a live system would)")
 ap.add_argument("--anchor", type=float, default=0, help="--causal: the live correction is the mean over the window's "
                 "keyframes in its last this many seconds (0 = its newest keyframe only, the least constrained one)")
+ap.add_argument("--online_loops", action="store_true", help="--causal: after each window, its new keyframes are checked "
+                "against older keyframes nearby (revisit.py's checks: SIFT, essential matrix, PnP on the landmarks the older one "
+                "was solved with, drift gate); new loop edges run a pose graph over all keyframes so far, moving the current "
+                "window (and the next one's start) onto the old map, as VINS-Mono's loop closure")
+ap.add_argument("--lc_min_gap", type=int, default=64, help="--online_loops: keyframes between the two visits")
+ap.add_argument("--lc_dist", type=float, default=15.0, help="--online_loops: horizontal distance of the two keyframes (m)")
+ap.add_argument("--lc_cands", type=int, default=3, help="--online_loops: nearest older keyframes tried per new keyframe")
+ap.add_argument("--lc_gate", type=float, nargs=3, default=[0.3, 0.01, 2.0], metavar=("BASE", "RATE", "MAX_ROT"))
 ap.add_argument("--revisits", help="second pass: revisit matches (revisit.py's .revisits.npz) join the tracks; start it "
                 "from revisit.py's loop-corrected trajectory (--init), or the revisit observations fail the checks")
 a = ap.parse_args()
@@ -347,6 +355,94 @@ def triangulate(obs, T):
     return Xw
 
 
+lm_at, lc_edges = {}, []   # --online_loops: (k, c, f) -> landmark in keyframe k's body frame; edges
+
+
+def lc_verify(ka, ca, kb, cb):
+    """revisit.py's verify: mutual ratio-test SIFT matches kept by an essential matrix that agrees with the estimates'
+    relative rotation within 10 deg"""
+    fa, fb = kfs[ka]["v"][ca], kfs[kb]["v"][cb]
+    if min(len(fa["qdesc"]), len(fb["qdesc"])) < 25:
+        return None
+    best_a = np.full(len(fb["qdesc"]), -1)
+    for m in bf.match(fb["qdesc"], fa["qdesc"]):
+        best_a[m.queryIdx] = m.trainIdx
+    m = np.array([(i, m0.trainIdx) for i, (m0, m1) in enumerate(bf.knnMatch(fa["qdesc"], fb["qdesc"], k=2))
+                  if m0.distance < 0.8 * m1.distance and m0.distance < 300 and best_a[m0.trainIdx] == i], int).reshape(-1, 2)
+    if len(m) < 25:
+        return None
+    pa = cv2.undistortPoints(fa["qpts"][m[:, 0]][:, None].astype(np.float64), Ks[ca], None)[:, 0]
+    pb = cv2.undistortPoints(fb["qpts"][m[:, 1]][:, None].astype(np.float64), Ks[cb], None)[:, 0]
+    E, mask = cv2.findEssentialMat(pa, pb, np.eye(3), cv2.RANSAC, 0.999, 1.0 / Ks[cb][0, 0])
+    if E is None or mask is None or E.shape != (3, 3) or mask.sum() < 25:
+        return None
+    mask = mask.ravel().astype(bool)
+    _, R_est, _, _ = cv2.recoverPose(E, pa[mask], pb[mask], np.eye(3))
+    R_ba = (est_T[kb] @ Tbc[cb])[:3, :3].T @ (est_T[ka] @ Tbc[ca])[:3, :3]
+    return m[mask] if np.degrees(np.arccos(np.clip((np.trace(R_est.T @ R_ba) - 1) / 2, -1, 1))) <= 10 else None
+
+
+def lc_edge(k3, c3, f3, k2, c2, f2):
+    """revisit.py's edge: k2's body in k3's, by PnP of k2's features against the landmarks k3's were solved with; None
+    if too few, or if it disagrees with the estimates by more than the drift gate"""
+    ok = [i for i, f in enumerate(f3) if (k3, c3, f) in lm_at]
+    if len(ok) < 15:
+        return None
+    P3 = np.array([lm_at[k3, c3, f3[i]] for i in ok])
+    P2 = kfs[k2]["v"][c2]["qpts"][f2[ok]].astype(np.float64)
+    found, rvec, tvec, inl = cv2.solvePnPRansac(P3, P2, Ks[c2], None, iterationsCount=200, reprojectionError=3.0, confidence=0.999)
+    if not found or inl is None or len(inl) < 15:
+        return None
+    rvec, tvec = cv2.solvePnPRefineLM(P3[inl[:, 0]], P2[inl[:, 0]], Ks[c2], None, rvec, tvec)
+    Tcw = np.eye(4); Tcw[:3, :3] = cv2.Rodrigues(rvec)[0]; Tcw[:3, 3] = tvec.ravel()
+    rel = inv(Tcw) @ inv(Tbc[c2])
+    dev = inv(inv(est_T[k3]) @ est_T[k2]) @ rel
+    if np.linalg.norm(dev[:3, 3]) > a.lc_gate[0] + a.lc_gate[1] * abs(kt[k2] - kt[k3]) or \
+            np.degrees(np.linalg.norm(Rot.from_matrix(dev[:3, :3]).as_rotvec())) > a.lc_gate[2]:
+        return None
+    return k3, k2, rel
+
+
+def close_loops(new):
+    """new keyframes against the nearest older ones; any new edge: pose graph over keyframes 0..newest, all edges so far"""
+    n_before = len(lc_edges)
+    for kb in new[::2]:
+        old = np.arange(0, kb - a.lc_min_gap, 2)
+        if not len(old):
+            continue
+        d = np.linalg.norm(np.array([est_T[k][:2, 3] for k in old]) - est_T[kb][:2, 3], axis=1)
+        for ka in old[np.argsort(d)[:a.lc_cands]][np.sort(d)[:a.lc_cands] < a.lc_dist].tolist():
+            for ca in (0, 1):
+                for cb in (0, 1):
+                    if (est_T[ka] @ Tbc[ca])[:3, 2] @ (est_T[kb] @ Tbc[cb])[:3, 2] < np.cos(np.radians(60)):
+                        continue
+                    m = lc_verify(ka, ca, kb, cb)
+                    if m is None:
+                        continue
+                    for e in (lc_edge(ka, ca, m[:, 0], kb, cb, m[:, 1]), lc_edge(kb, cb, m[:, 1], ka, ca, m[:, 0])):
+                        lc_edges.extend([e] if e is not None else [])
+    if len(lc_edges) == n_before:
+        return 0
+    top = max(new)
+    g, vals = gtsam.NonlinearFactorGraph(), gtsam.Values()
+    for k in range(top + 1):
+        vals.insert(X(k), gtsam.Pose3(est_T[k]))
+    g.add(gtsam.PriorFactorPose3(X(0), gtsam.Pose3(est_T[0]), gtsam.noiseModel.Isotropic.Sigma(6, 1e-6)))
+    step = gtsam.noiseModel.Diagonal.Sigmas(np.r_[np.full(3, 2e-4), np.full(3, 0.02)])
+    for k in range(top):
+        g.add(gtsam.BetweenFactorPose3(X(k), X(k + 1), gtsam.Pose3(inv(est_T[k]) @ est_T[k + 1]), step))
+    loop = gtsam.noiseModel.Robust.Create(gtsam.noiseModel.mEstimator.Cauchy.Create(1.0),
+                                          gtsam.noiseModel.Diagonal.Sigmas(np.r_[np.full(3, 0.005), np.full(3, 0.1)]))
+    for k3, k2, rel in lc_edges:
+        g.add(gtsam.BetweenFactorPose3(X(k3), X(k2), gtsam.Pose3(rel), loop))
+    res = gtsam.LevenbergMarquardtOptimizer(g, vals, gtsam.LevenbergMarquardtParams()).optimize()
+    for k in range(top + 1):   # velocities turn with their keyframe; landmarks are body-local, so they ride along
+        Tn = res.atPose3(X(k)).matrix()
+        est_v[k] = Tn[:3, :3] @ est_T[k][:3, :3].T @ est_v[k]
+        est_T[k] = Tn
+    return len(lc_edges) - n_before
+
+
 if a.init:   # batch pass after the recording (visloc-rs lamaria_batch_ba.py): one solve from a finished trajectory
     tr = np.loadtxt(a.init)
     tt = tr[:, 0] / 1e9
@@ -363,7 +459,7 @@ if a.init:   # batch pass after the recording (visloc-rs lamaria_batch_ba.py): o
     print(f"pass from {a.init}{' with its states' if st is not None else ''}", flush=True)
 t_run = time.time()
 w_end = kt[-1] if a.span <= 0 else kt[0] + a.every   # span 0: one window over the whole walk
-n_win, wins = 0, []   # wins: (time its result is ready, window end, correction of its newest keyframe)
+n_win, wins, lc_done = 0, [], -1   # wins: (time its result is ready, window end, correction of its newest keyframe)
 while True:
     last = int(np.searchsorted(kt, w_end, side="right")) - 1
     first = 0 if a.span <= 0 else int(np.searchsorted(kt, w_end - a.span))
@@ -472,6 +568,14 @@ while True:
             break
     for k in ks:
         first_T.setdefault(k, est_T[k])
+    n_lc = 0
+    if a.online_loops and r is not None:
+        for ti in lm_obs:
+            Xw = np.asarray(r.atPoint3(L(ti)))
+            for k, c, f in lm_obs[ti]:
+                lm_at[k, c, f] = inv(est_T[k])[:3] @ np.r_[Xw, 1]
+        n_lc = close_loops(list(range(lc_done + 1, last + 1)))
+        lc_done = last
     # one solver thread: a window starts once its data exists and the previous one is done
     t_ready = max(w_end, wins[-1][0] if wins else -np.inf) + time.time() - t_win
     Cs_ = [est_T[k] @ inv(odo[k]) for k in ks if kt[k] >= kt[last] - a.anchor]
@@ -480,7 +584,7 @@ while True:
     n_win += 1
     bg, ba = np.asarray(est_b[last].gyroscope()), np.asarray(est_b[last].accelerometer())
     print(f"window {n_win} t={w_end - kt[0]:.0f}s kfs {len(ks)} lm {n_lm} gyro bias {np.round(bg * 1e4, 1)}e-4 accel bias {np.round(ba, 3)} "
-          f"({time.time() - t_run:.0f}s)", flush=True)
+          f"{f'loops +{n_lc} ({len(lc_edges)}) ' if a.online_loops else ''}({time.time() - t_run:.0f}s)", flush=True)
     if last >= n - 1:
         break
     w_end += a.every
