@@ -87,6 +87,11 @@ ap.add_argument("--toe_online", type=float, default=0, help="--causal: measure c
                 "analysis/stereo_depth.py (stereo depth vs the windows' motion depth of landmarks with no stereo observation), "
                 "from this many seconds on (0 = off); stereo matches join tracks only once it is measured, and cam1 projects "
                 "with the newest measurement")
+ap.add_argument("--toe_kf", type=float, nargs=2, default=None, metavar=("Q", "GATE"),
+                help="--toe_online: toe-in as a random-walk state (Q deg^2/s), a Kalman update per window from that window's "
+                "rows (variance by bootstrap); stereo joins once the posterior std is below GATE deg")
+ap.add_argument("--odo_scale", type=float, default=None, help="--odo_sigma: the odo link's translation times a scale state "
+                "per 60 s piece (random walk of this sigma between pieces): Basalt's shape, a scale that only changes slowly")
 ap.add_argument("--toe_mem", type=float, default=0, help="--toe_online: measure from the last this many seconds (0 = all so far)")
 ap.add_argument("--live_scale", action="store_true", help="--causal: carry the live pose from the newest keyframe with "
                 "Basalt's motion scaled by the window's own scale of it (keyframe path length ratio), not Basalt's scale")
@@ -318,6 +323,14 @@ def Ds(c, s):   # rotation correction of camera c in segment s
     return gtsam.symbol("d", c * max(EXT, 1) + s)
 
 
+def piece(k):   # --odo_scale: 60 s piece of keyframe k
+    return int((kt[k] - kt[0]) // 60)
+
+
+def S_(k):
+    return gtsam.symbol("s", piece(k))
+
+
 def seg(k):
     return min(int((kt[k] - kt[0]) / (kt[-1] - kt[0] + 1e-9) * EXT), EXT - 1)
 
@@ -368,6 +381,8 @@ def triangulate(obs, T):
 
 
 lm_at, lc_edges = {}, []   # --online_loops: (k, c, f) -> landmark in keyframe k's body frame; edges
+toe_kf = [0.0, 0.5 ** 2, None, 0]   # --toe_kf: mean (deg), variance, time of the last update, first row not yet used
+est_s = {}   # --odo_scale: scale per 60 s piece
 cur_toe, toe_rows = None, []   # --toe_online: newest measurement (deg, None until measured); (t, 1/Z_motion, 1/Z_stereo)
 
 
@@ -427,6 +442,45 @@ def toe_fit(d):
         if f1 is not None and abs(x1 - x0) < 1e-3:
             break
     return x1 if f1 is not None and abs(x1) < 2 else None
+
+
+def toe_kf_update(d, t):
+    """--toe_kf: one window's rows -> toe measurement and bootstrap variance -> random-walk Kalman update of toe_kf"""
+    z = toe_fit(d)
+    if z is None:
+        return
+    rng = np.random.default_rng(len(d))
+    zb = [x for x in (toe_fit(d[rng.integers(0, len(d), len(d))]) for _ in range(20)) if x is not None]
+    if len(zb) < 10:
+        return
+    m, P, t0, _ = toe_kf
+    P += a.toe_kf[0] * (t - t0) if t0 is not None else 0.0
+    R = np.var(zb); K = P / (P + R)
+    toe_kf[:3] = [m + K * (z - m), (1 - K) * P, t]
+
+
+def odo_scaled_factor(Mrel, k1, k2, ks_, noise):
+    """Basalt's step Mrel with its translation times the scale state ks_: error Logmap(M(s)^-1 X1^-1 X2)"""
+    Ro, to = gtsam.Rot3(Mrel[:3, :3]), Mrel[:3, 3]
+
+    def f(this, v, H):
+        X1, X2, s_ = v.atPose3(k1), v.atPose3(k2), v.atVector(ks_)[0]
+        H1, H2, HL = (np.zeros((6, 6), order="F") for _ in range(3))
+        Rel = X1.between(X2, H1, H2)
+        e = gtsam.Pose3.Logmap(gtsam.Pose3(Ro, s_ * to).inverse().compose(Rel), HL)
+        if H is not None:
+            eh = gtsam.Pose3.Logmap(gtsam.Pose3(Ro, (s_ + 1e-6) * to).inverse().compose(Rel))
+            H[0], H[1], H[2] = HL @ H1, HL @ H2, ((eh - e) / 1e-6).reshape(6, 1)
+        return e
+    return gtsam.CustomFactor(noise, [k1, k2, ks_], f)
+
+
+def scale_rw_factor(ka, kb, sig):
+    def f(this, v, H):
+        if H is not None:
+            H[0], H[1] = -np.ones((1, 1)), np.ones((1, 1))
+        return v.atVector(kb) - v.atVector(ka)
+    return gtsam.CustomFactor(gtsam.noiseModel.Isotropic.Sigma(1, sig), [ka, kb], f)
 
 
 def lc_verify(ka, ca, kb, cb):
@@ -590,12 +644,22 @@ while True:
         g.add(gtsam.PriorFactorVector(V(k0), est_v[k0], gtsam.noiseModel.Isotropic.Sigma(3, 0.1)))
         g.add(gtsam.PriorFactorConstantBias(B(k0), est_b[k0],
                                             gtsam.noiseModel.Diagonal.Sigmas(np.r_[0.05 * np.ones(3), 0.005 * np.ones(3)])))
+        if a.odo_scale:
+            pcs = sorted({piece(k) for k in ks[1:]})
+            for j in pcs:
+                est_s.setdefault(j, est_s.get(j - 1, 1.0)); vals.insert(gtsam.symbol("s", j), np.array([est_s[j]]))
+                if j > pcs[0]:
+                    g.add(scale_rw_factor(gtsam.symbol("s", j - 1), gtsam.symbol("s", j), a.odo_scale))
+            g.add(gtsam.PriorFactorVector(gtsam.symbol("s", pcs[0]), np.array([est_s[pcs[0]]]), gtsam.noiseModel.Isotropic.Sigma(1, 0.1)))
         for k in ks:
             vals.insert(X(k), gtsam.Pose3(est_T[k])); vals.insert(V(k), est_v[k]); vals.insert(B(k), est_b[k])
             if k > k0:
                 pim = (imu_warm if kt[k] - kt[0] < a.warmup else imu).preintegrate(kt[k - 1], kt[k], est_b[k - 1])
                 g.add(gtsam.CombinedImuFactor(X(k - 1), V(k - 1), X(k), V(k), B(k - 1), B(k), pim))
-                if a.odo_sigma:   # v4's dense short-term tracking: local shape and scale; loose in rotation so its drift can be undone
+                if a.odo_sigma and a.odo_scale:
+                    g.add(odo_scaled_factor(inv(odo[k - 1]) @ odo[k], X(k - 1), X(k), S_(k),
+                                            gtsam.noiseModel.Diagonal.Sigmas(np.r_[a.odo_sigma[0] * np.ones(3), a.odo_sigma[1] * np.ones(3)])))
+                elif a.odo_sigma:   # v4's dense short-term tracking: local shape and scale; loose in rotation so its drift can be undone
                     st_ = trust.get(k, a.odo_sigma[1] * np.sqrt(3)) / np.sqrt(3) if a.odo_trust else a.odo_loose if a.odo_loose and cur_toe is not None else a.odo_sigma[1]
                     g.add(gtsam.BetweenFactorPose3(X(k - 1), X(k), gtsam.Pose3(inv(odo[k - 1]) @ odo[k]),
                                                    gtsam.noiseModel.Diagonal.Sigmas(np.r_[a.odo_sigma[0] * np.ones(3), st_ * np.ones(3)])))
@@ -630,6 +694,8 @@ while True:
                 est_T[k] = r.atPose3(X(k)).matrix(); est_v[k] = r.atVector(V(k)); est_b[k] = r.atConstantBias(B(k))
             for cs in est_D:
                 est_D[cs] = r.atRot3(Ds(*cs))
+            for j in (pcs if a.odo_scale else ()):
+                est_s[j] = r.atVector(gtsam.symbol("s", j))[0]
             if EXT:
                 print("  camera rotation corrections (deg) per segment: " + " | ".join(
                     f"cam{c} " + " ".join(f"{np.degrees(np.linalg.norm(est_D[c, s].ypr())):.2f}" for s in range(EXT)) for c in (0, 1)), flush=True)
@@ -642,9 +708,14 @@ while True:
     if a.toe_online and r is not None:
         toe_measure(list(range(toe_done + 1, last + 1)), lm_obs, r)
         toe_done = last
+        if a.toe_kf and kt[last] - kt[0] >= a.toe_online and len(toe_rows) - toe_kf[3] >= 300:   # rows since the last update
+            toe_kf_update(np.array(toe_rows[toe_kf[3]:]).reshape(-1, 6), kt[last]); toe_kf[3] = len(toe_rows)
+            if cur_toe is not None or np.sqrt(toe_kf[1]) < a.toe_kf[1]:   # once on, stereo stays on and follows the state
+                cur_toe = toe_kf[0]
+                Tbl[1] = Tbc[1] @ toe_T(cur_toe); gB[1] = gtsam.Pose3(Tbl[1])
         d = np.array(toe_rows).reshape(-1, 6)
         d = d[d[:, 0] >= kt[last] - a.toe_mem] if a.toe_mem else d
-        if kt[last] - kt[0] >= a.toe_online and len(d) >= 300 and (t_ := toe_fit(d)) is not None:
+        if not a.toe_kf and kt[last] - kt[0] >= a.toe_online and len(d) >= 300 and (t_ := toe_fit(d)) is not None:
             cur_toe = t_
             Tbl[1] = Tbc[1] @ toe_T(cur_toe); gB[1] = gtsam.Pose3(Tbl[1])   # the next windows project cam1 with it
     n_lc = 0
@@ -666,11 +737,11 @@ while True:
     n_win += 1
     bg, ba = np.asarray(est_b[last].gyroscope()), np.asarray(est_b[last].accelerometer())
     print(f"window {n_win} t={w_end - kt[0]:.0f}s kfs {len(ks)} lm {n_lm} gyro bias {np.round(bg * 1e4, 1)}e-4 accel bias {np.round(ba, 3)} "
-          f"{f'loops +{n_lc} ({len(lc_edges)}) ' if a.online_loops else ''}{f'toe {cur_toe if cur_toe is None else round(cur_toe, 3)} ' if a.toe_online else ''}({time.time() - t_run:.0f}s)", flush=True)
+          f"{f'loops +{n_lc} ({len(lc_edges)}) ' if a.online_loops else ''}{f'toe {cur_toe if cur_toe is None else round(cur_toe, 3)} ' if a.toe_online else ''}{f'(kf {toe_kf[0]:.3f}+-{np.sqrt(toe_kf[1]):.3f}) ' if a.toe_kf else ''}{f'scale {est_s[max(est_s)]:.3f} ' if a.odo_scale and est_s else ''}({time.time() - t_run:.0f}s)", flush=True)
     if last >= n - 1:
         break
     w_end += a.every
-    if a.causal:   # behind: the newest window end the solver can start on (data up to it exists)
+    if a.causal and not os.environ.get("WBA_NOSKIP"):   # behind: the newest window end the solver can start on (data up to it exists); WBA_NOSKIP: diagnosis, every window
         w_end = max(w_end, kt[0] + a.every * np.floor((t_ready - kt[0]) / a.every))
 
 np.savez(a.out + ".states.npz", t=kt, T=np.array([est_T[k] for k in range(n)]), v=np.array([est_v[k] for k in range(n)]),
