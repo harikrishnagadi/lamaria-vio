@@ -24,6 +24,11 @@ prep(){
       done
       [ "$(stat -f%z $D/$s/$s.zip 2>/dev/null)" = "$sz" ] || { echo "$s pull failed"; return 1; }
       ssh -o BatchMode=yes air "rm -f $AIRD/$s/$s.zip; touch $AIRD/$s/.consumed"
+    else   # the Air no longer has it (consumed by a run that failed later): straight from ETH
+      mkdir -p $D/$s; for f in aria pinhole; do [ -s $D/$s/${f}_calibration.json ] || curl -fsS --retry 5 -o $D/$s/${f}_calibration.json $B/${f}_calibrations/test/$s.json; done
+      sz=$(curl -sIL $B/asl_folder/test/$s.zip | awk 'tolower($1)=="content-length:"{v=$2} END{print v+0}' | tr -d '\r')
+      curl -fsS --retry 5 --retry-delay 10 -C - -o $D/$s/$s.zip $B/asl_folder/test/$s.zip
+      [ "$(stat -f%z $D/$s/$s.zip 2>/dev/null)" = "$sz" ] || { echo "$s ETH download failed"; return 1; }
     fi
     conda activate lamaria_eval
     python $C/prepare_seq.py $D/$s > $O/logs/$s.prep.log 2>&1 && rm -f $D/$s/$s.zip || { echo "$s prepare failed"; return 1; }
@@ -49,8 +54,9 @@ solve(){
     --online_loops --stereo 2 --stereo_zmax 5 --toe_online 60 --odo_sigma 0.01 0.1 --live_scale --out $O/work/onl_$s.txt > $O/logs/$s.onl.log 2>&1
   if [ -s $O/work/onl_$s.txt.causal ]; then cp $O/work/onl_$s.txt.causal $O/slam/$s.txt; cp $C/visloc_run/vio_test/$s.txt $O/work/basalt_$s.txt 2>/dev/null
     echo "$(date +%H:%M) $s solved in $(( $(date +%s) - T0 )) s ${cal[2]:-factory}: $(grep -a 'wrote.*causal' $O/logs/$s.onl.log | cut -d: -f2-)"
-  else echo "$(date +%H:%M) $s window_ba failed: $(tail -2 $O/logs/$s.onl.log)"; fi
-  rm -rf $D/$s $r.sift*.pkl $r.*.r.pkl $H/${s}_head.vrs; cd $C   # images, caches; trajectories and logs stay
+    rm -rf $D/$s $r.sift*.pkl $r.*.r.pkl $H/${s}_head.vrs   # images, caches; trajectories and logs stay
+  else echo "$(date +%H:%M) $s window_ba failed: $(tail -2 $O/logs/$s.onl.log)"; fi   # its data stays for a rerun
+  cd $C
 }
 while :; do   # passes over the list until every walk is solved; a walk skipped once (pull reset, not yet downloaded) comes back next pass
   left=0

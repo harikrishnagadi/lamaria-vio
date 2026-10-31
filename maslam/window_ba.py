@@ -590,10 +590,10 @@ while True:
     first = 0 if a.span <= 0 else int(np.searchsorted(kt, w_end - a.span))
     ks = list(range(first, last + 1))
     # initial values: solved keyframes keep their estimate, new ones ride on the newest solved one
-    solved = [k for k in ks if k in est_T]
-    for k in ks:
+    solved = sorted(k for k in est_T if k <= last)
+    for k in range(last + 1):   # also keyframes a skipped-over stretch never put in a window (a causal solver that fell behind)
         if k not in est_T:
-            ref = max([s for s in solved if s < k], default=None)
+            ref = max((s for s in solved if s < k), default=None)
             if ref is None:
                 est_T[k] = odo[k]
                 est_v[k] = np.zeros(3) if k == 0 else (odo[k][:3, 3] - odo[k - 1][:3, 3]) / max(kt[k] - kt[k - 1], 1e-3)
