@@ -604,6 +604,8 @@ while True:
                 est_v[k] = Rc @ ((odo[k][:3, 3] - odo[k - 1][:3, 3]) / max(kt[k] - kt[k - 1], 1e-3))
                 est_b[k] = est_b[ref]
             solved.append(k)
+            if k < ks[0]:   # skipped over, never in a window: its first (causal) estimate is this Basalt-carried one
+                first_T.setdefault(k, est_T[k])
     kset = set(ks)
     t_win = time.time()
     if a.causal:
