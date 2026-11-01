@@ -34,6 +34,10 @@ ap.add_argument("--span", type=float, default=240.0)
 ap.add_argument("--every", type=float, default=30.0)
 ap.add_argument("--offsets", type=int, nargs="+", default=[1, 2, 4, 8, 16, 32, 64, 128, 256], help="keyframe gaps matched")
 ap.add_argument("--iters", type=int, default=15)
+ap.add_argument("--lm_rtol", type=float, default=1e-5, help="stop LM once the error drops by less than this fraction per "
+                "iteration (GTSAM's default 1e-5); a window warm-started from the last one converges sooner with a looser one")
+ap.add_argument("--lm_keep", action="store_true", help="--causal: carry each solved landmark into the next window (in its "
+                "anchor keyframe's body frame, so pose-graph loop corrections move it too); triangulate only new tracks")
 ap.add_argument("--odo_sigma", type=float, nargs=2, default=None, metavar=("ROT", "TRANS"),
                 help="v4 relative motion between consecutive keyframes as a soft factor (rad, m per 0.5 s step)")
 ap.add_argument("--odo_trust", help="analysis/trust_predict.py's per-keyframe predicted v4 step error: the odo link into a "
@@ -360,26 +364,43 @@ def init_from(k_ref, k):
     return est_T[k_ref] @ inv(odo[k_ref]) @ odo[k]
 
 
+TCW = {}   # (k, c) -> camera-from-world under est_T, cleared whenever est_T moves (identical results, no per-observation inverse)
+
+
+def tcw(T, k, c):
+    if T is not est_T:
+        return inv(T[k] @ Tbl[c])
+    if (k, c) not in TCW:
+        TCW[k, c] = inv(T[k] @ Tbl[c])
+    return TCW[k, c]
+
+
+def in_view(obs, T, Xw):
+    """in front of every camera and reprojecting within tri_px"""
+    for k, c, f in obs:
+        Tcw = tcw(T, k, c); pc = Tcw[:3, :3] @ Xw + Tcw[:3, 3]
+        if pc[2] < 0.3 or pc[2] > 150:
+            return False
+        uv = (Ks[c] @ pc)[:2] / pc[2]
+        if np.linalg.norm(uv - kfs[k]["v"][c]["qpts"][f]) > a.tri_px:
+            return False
+    return True
+
+
 def triangulate(obs, T):
     A = []
     for k, c, f in obs:
-        Tcw = inv(T[k] @ Tbl[c]); P = Ks[c] @ Tcw[:3]
+        Tcw = tcw(T, k, c); P = Ks[c] @ Tcw[:3]
         u, v = kfs[k]["v"][c]["qpts"][f]
         A += [u * P[2] - P[0], v * P[2] - P[1]]
     _, _, Vt = np.linalg.svd(np.array(A)); Xh = Vt[-1]
     if abs(Xh[3]) < 1e-9:
         return None
     Xw = Xh[:3] / Xh[3]
-    for k, c, f in obs:                       # in front of every camera and reprojecting within tri_px
-        Tcw = inv(T[k] @ Tbl[c]); pc = Tcw[:3, :3] @ Xw + Tcw[:3, 3]
-        if pc[2] < 0.3 or pc[2] > 150:
-            return None
-        uv = (Ks[c] @ pc)[:2] / pc[2]
-        if np.linalg.norm(uv - kfs[k]["v"][c]["qpts"][f]) > a.tri_px:
-            return None
-    return Xw
+    return Xw if in_view(obs, T, Xw) else None
 
 
+lm_keep = {}   # --lm_keep: track root -> (anchor keyframe, landmark in its body frame)
 lm_at, lc_edges = {}, []   # --online_loops: (k, c, f) -> landmark in keyframe k's body frame; edges
 toe_kf = [0.0, 0.5 ** 2, None, 0]   # --toe_kf: mean (deg), variance, time of the last update, first row not yet used
 est_s = {}   # --odo_scale: scale per 60 s piece
@@ -609,7 +630,8 @@ while True:
     if not ks:   # a solver this far behind has no keyframes left in reach: the walk ends on Basalt's carried poses
         break
     kset = set(ks)
-    t_win = time.time(); TM = {}   # WBA_TIMES: per-window stage times (diagnosis)
+    t_win = time.time(); TM = {}; IT = 0   # WBA_TIMES: per-window stage times (diagnosis), LM iterations
+    TCW.clear()
     if a.causal:
         replay(last)
         tracks, keep = window_tracks(ks)
@@ -619,7 +641,12 @@ while True:
         obs = [o for o in tracks[ti] if o[0] in kset and (not a.band or o[0] - tracks[ti][0][0] <= a.band)]
         if len(obs) < a.min_obs:
             continue
-        Xw = triangulate(obs, est_T)
+        kept = lm_keep.get(find(tracks[ti][0])) if a.lm_keep else None
+        Xw = None
+        if kept is not None:
+            Xw = (est_T[kept[0]] @ np.r_[kept[1], 1])[:3]
+            Xw = Xw if in_view(obs, est_T, Xw) else None
+        Xw = triangulate(obs, est_T) if Xw is None else Xw
         if Xw is not None:
             lm_obs[ti], lm_X[ti] = obs, Xw
     r = None
@@ -685,7 +712,7 @@ while True:
                       gtsam.GenericProjectionFactorCal3_S2(z, NOISE_PX, X(k), L(ti), gK[c], gBk.get((k, c), gB[c])))
             vals.insert(L(ti), gtsam.Point3(*lm_X[ti]))
         n_lm = len(lm_obs)
-        p = gtsam.LevenbergMarquardtParams(); p.setMaxIterations(a.iters)
+        p = gtsam.LevenbergMarquardtParams(); p.setMaxIterations(a.iters); p.setRelativeErrorTol(a.lm_rtol)
         try:
             opt = gtsam.LevenbergMarquardtOptimizer(g, vals, p)
             if os.environ.get("WBA_ERRS"):   # diagnosis: starting error by factor type
@@ -700,6 +727,12 @@ while True:
                 print(f"  solve: error {e0:.4g} -> {opt.error():.4g} in {opt.iterations()} of {a.iters} iterations", flush=True)
             for k in ks:
                 est_T[k] = r.atPose3(X(k)).matrix(); est_v[k] = r.atVector(V(k)); est_b[k] = r.atConstantBias(B(k))
+            TCW.clear()
+            IT = opt.iterations()
+            if a.lm_keep:
+                for ti, ob in lm_obs.items():
+                    k_ = ob[0][0]
+                    lm_keep[find(tracks[ti][0])] = (k_, (inv(est_T[k_]) @ np.r_[np.asarray(r.atPoint3(L(ti))), 1])[:3])
             for cs in est_D:
                 est_D[cs] = r.atRot3(Ds(*cs))
             for j in (pcs if a.odo_scale else ()):
@@ -737,7 +770,7 @@ while True:
     # one solver thread: a window starts once its data exists and the previous one is done
     t_ready = max(w_end, wins[-1][0] if wins else -np.inf) + time.time() - t_win
     if os.environ.get("WBA_TIMES"):
-        print("  times " + " ".join(f"{k} {v:.2f}" for k, v in TM.items()) + f" total {time.time() - t_win:.2f} s, {len(ks)} kfs, {len(lm_obs)} lms, {g.size() if 'g' in dir() else 0} factors", flush=True)
+        print("  times " + " ".join(f"{k} {v:.2f}" for k, v in TM.items()) + f" total {time.time() - t_win:.2f} s, {IT} iterations, {len(ks)} kfs, {len(lm_obs)} lms, {g.size() if 'g' in dir() else 0} factors", flush=True)
     Cs_ = [est_T[k] @ inv(odo[k]) for k in ks if kt[k] >= kt[last] - a.anchor]
     C = np.eye(4); C[:3, :3] = Rot.from_matrix([c[:3, :3] for c in Cs_]).mean().as_matrix(); C[:3, 3] = np.mean([c[:3, 3] for c in Cs_], 0)
     # --live_scale: the window's scale of Basalt's motion (its keyframe path over Basalt's), for the stretch after `last`
