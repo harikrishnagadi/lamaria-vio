@@ -28,7 +28,7 @@ prep(){
       until [ $(( $(freegb) - $(curl -sIL $B/asl_folder/test/$s.zip | awk 'tolower($1)=="content-length:"{v=$2} END{print int(v/5e8)}' | tr -d '\r') )) -ge 30 ]; do sleep 60; done
       mkdir -p $D/$s; for f in aria pinhole; do [ -s $D/$s/${f}_calibration.json ] || curl -fsS --retry 5 -o $D/$s/${f}_calibration.json $B/${f}_calibrations/test/$s.json; done
       sz=$(curl -sIL $B/asl_folder/test/$s.zip | awk 'tolower($1)=="content-length:"{v=$2} END{print v+0}' | tr -d '\r')
-      curl -fsS --retry 5 --retry-delay 10 -C - -o $D/$s/$s.zip $B/asl_folder/test/$s.zip
+      curl -fsS --retry 5 --retry-delay 10 --speed-limit 20000 --speed-time 120 -C - -o $D/$s/$s.zip $B/asl_folder/test/$s.zip
       [ "$(stat -f%z $D/$s/$s.zip 2>/dev/null)" = "$sz" ] || { echo "$s ETH download failed"; return 1; }
     fi
     conda activate lamaria_eval
