@@ -116,8 +116,13 @@ def uzhfpv(zpath, cpath, root):
         cams.append((rows[:, 1].astype(float) + k["timeshift_cam_imu"], names, [raw / n for n in rows[:, 2]], K,
                      np.array(k["distortion_coeffs"], float), True, tuple(k["resolution"]),
                      np.linalg.inv(np.array(k["T_cam_imu"], float))))
-    n = min(len(cams[0][0]), len(cams[1][0]))   # stereo pairs share an index
-    cams = [(ts[:n], nm[:n], sr[:n], *rest) for ts, nm, sr, *rest in cams]
+    # stereo pairs share an index: pair by timestamp (the right list can start a frame later), drop the unpaired
+    tl, tr = cams[0][0], cams[1][0]
+    j = np.clip(np.searchsorted(tr, tl), 1, len(tr) - 1)
+    j = np.where(np.abs(tr[j - 1] - tl) < np.abs(tr[j] - tl), j - 1, j)
+    keep = np.abs(tr[j] - tl) < 0.005
+    pick = [np.nonzero(keep)[0], j[keep]]
+    cams = [(ts[ix], [nm[i] for i in ix], [sr[i] for i in ix], *rest) for (ts, nm, sr, *rest), ix in zip(cams, pick)]
     Kns = write_ours(root, seq, cams, imu, gt)
     # Basalt: EuRoC layout over the undistorted images (ns), IMU in ns, a pinhole as double sphere (xi = alpha = 0)
     b = out / "basalt" / "mav0"
