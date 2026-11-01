@@ -609,10 +609,11 @@ while True:
     if not ks:   # a solver this far behind has no keyframes left in reach: the walk ends on Basalt's carried poses
         break
     kset = set(ks)
-    t_win = time.time()
+    t_win = time.time(); TM = {}   # WBA_TIMES: per-window stage times (diagnosis)
     if a.causal:
         replay(last)
         tracks, keep = window_tracks(ks)
+    TM["tracks"] = time.time() - t_win
     lm_obs, lm_X = {}, {}   # landmark -> observations used, initial point
     for ti in keep:
         obs = [o for o in tracks[ti] if o[0] in kset and (not a.band or o[0] - tracks[ti][0][0] <= a.band)]
@@ -642,6 +643,7 @@ while True:
                 else:
                     lm_obs[ti], lm_X[ti] = ok, np.asarray(Xw)
             print(f"  dropped {n_drop} observations over {thr} px; {len(lm_obs)} landmarks left", flush=True)
+        TM["triangulate"] = time.time() - t_win - sum(TM.values())
         g, vals = gtsam.NonlinearFactorGraph(), gtsam.Values()
         k0 = ks[0]
         g.add(gtsam.PriorFactorPose3(X(k0), gtsam.Pose3(est_T[k0]), gtsam.noiseModel.Isotropic.Sigma(6, 1e-4)))
@@ -691,7 +693,9 @@ while True:
                 for fi in range(g.size()):
                     f = g.at(fi); errs[type(f).__name__] = errs.get(type(f).__name__, 0) + f.error(vals)
                 print("  start error by factor:", {k_: f"{v_:.3g}" for k_, v_ in errs.items()}, flush=True)
+            TM["build"] = time.time() - t_win - sum(TM.values())
             e0, r = g.error(vals), opt.optimize()
+            TM["solve"] = time.time() - t_win - sum(TM.values())
             if a.span <= 0:
                 print(f"  solve: error {e0:.4g} -> {opt.error():.4g} in {opt.iterations()} of {a.iters} iterations", flush=True)
             for k in ks:
@@ -710,7 +714,7 @@ while True:
     for k in ks:
         first_T.setdefault(k, est_T[k])
     if a.toe_online and r is not None:
-        toe_measure(list(range(toe_done + 1, last + 1)), lm_obs, r)
+        t_ = time.time(); toe_measure(list(range(toe_done + 1, last + 1)), lm_obs, r); TM["toe"] = time.time() - t_
         toe_done = last
         if a.toe_kf and kt[last] - kt[0] >= a.toe_online and len(toe_rows) - toe_kf[3] >= 300:   # rows since the last update
             toe_kf_update(np.array(toe_rows[toe_kf[3]:]).reshape(-1, 6), kt[last]); toe_kf[3] = len(toe_rows)
@@ -728,10 +732,12 @@ while True:
             Xw = np.asarray(r.atPoint3(L(ti)))
             for k, c, f in lm_obs[ti]:
                 lm_at[k, c, f] = inv(est_T[k])[:3] @ np.r_[Xw, 1]
-        n_lc = close_loops(list(range(lc_done + 1, last + 1)))
+        t_ = time.time(); n_lc = close_loops(list(range(lc_done + 1, last + 1))); TM["loops"] = time.time() - t_
         lc_done = last
     # one solver thread: a window starts once its data exists and the previous one is done
     t_ready = max(w_end, wins[-1][0] if wins else -np.inf) + time.time() - t_win
+    if os.environ.get("WBA_TIMES"):
+        print("  times " + " ".join(f"{k} {v:.2f}" for k, v in TM.items()) + f" total {time.time() - t_win:.2f} s, {len(ks)} kfs, {len(lm_obs)} lms, {g.size() if 'g' in dir() else 0} factors", flush=True)
     Cs_ = [est_T[k] @ inv(odo[k]) for k in ks if kt[k] >= kt[last] - a.anchor]
     C = np.eye(4); C[:3, :3] = Rot.from_matrix([c[:3, :3] for c in Cs_]).mean().as_matrix(); C[:3, 3] = np.mean([c[:3, 3] for c in Cs_], 0)
     # --live_scale: the window's scale of Basalt's motion (its keyframe path over Basalt's), for the stretch after `last`
