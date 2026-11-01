@@ -49,6 +49,7 @@ solve(){
   s=$1; T0=$(date +%s); r=$O/work/bzr_$s.txt
   case $(cat $O/work/$s.serial) in 1WM093701G1276) cal=(--calib calib_devA_rect.npy);; 1WM09370081264) cal=(--calib calib_devB_rect.npy);; *) cal=();; esac   # unknown device: factory
   while slept_since $(( $(date +%s) - 300 )); do sleep 60; done   # awake for 5 min: a sleep inside a live run stretches its measured time
+  while pgrep -x Blender > /dev/null || [ $(sysctl -n vm.loadavg | awk '{print int($2)}') -ge 12 ]; do sleep 60; done   # a quiet machine: other heavy jobs stretch it too
   while pgrep -f "[w]indow_ba.py" > /dev/null; do sleep 30; done   # alone: test walks run 90-94% busy alone, a pair would push them past real time
   conda activate gtsam_tbb; cd $C/maslam
   python window_ba.py $r $s --imu_rect $cal --odo_sigma 0.01 0.02 --offsets 1 2 3 4 6 8 12 16 24 32 48 64 96 128 192 256 \
