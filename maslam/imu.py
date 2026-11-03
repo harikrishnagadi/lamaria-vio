@@ -21,7 +21,8 @@ class IMUHandler:
         p.setIntegrationCovariance(np.eye(3) * 1e-8)
         p.setBiasAccCovariance(np.eye(3) * abrw**2)
         p.setBiasOmegaCovariance(np.eye(3) * gbrw**2)
-        p.setBiasAccOmegaInit(np.eye(6) * 1e-5)
+        if hasattr(p, "setBiasAccOmegaInit"):   # absent in the Air's GTSAM 4.3 build, which only builds caches
+            p.setBiasAccOmegaInit(np.eye(6) * 1e-5)
         self.params = p
 
     def preintegrate(self, t0, t1, bias):

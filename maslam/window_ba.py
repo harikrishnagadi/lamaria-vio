@@ -18,7 +18,7 @@ import cv2
 import gtsam
 import numpy as np
 import yaml
-from scipy.spatial.transform import Rotation as Rot
+from scipy.spatial.transform import Rotation as Rot, Slerp
 from gtsam.symbol_shorthand import B, L, V, X
 
 from imu import DEFAULT_NOISE, IMUHandler
@@ -47,6 +47,9 @@ ap.add_argument("--odo_loose", type=float, default=None, help="--toe_online: odo
 ap.add_argument("--tri_px", type=float, default=4.0, help="triangulation gate: max reprojection error with the current poses")
 ap.add_argument("--px", type=float, default=1.0, help="pixel noise of a keypoint")
 ap.add_argument("--abrw", type=float, default=DEFAULT_NOISE[2], help="accel bias random walk (m/s^2/sqrt(s)); on a straight walk a wandering accel bias trades against scale")
+ap.add_argument("--gbrw", type=float, default=DEFAULT_NOISE[3], help="gyro bias random walk (rad/s/sqrt(s))")
+ap.add_argument("--bg_oracle", help="DIAGNOSIS ONLY (GT walks): file of t bx by bz, GT-implied gyro bias (gyro_bias_check.py); "
+                "every window keyframe's gyro bias is pinned to it")
 ap.add_argument("--warmup", type=float, default=0.0, help="seconds after the start with a 10x looser gyro bias random walk (device warming up)")
 ap.add_argument("--loop_rot_sigma", type=float, default=None, help="--loops_inplace: loop rotation sigma (rad); loose = translation only")
 ap.add_argument("--loops_inplace", action="store_true", help="close v4's stored loops (loopdb) over the window trajectory with LoopCloser's pose graph, in place (all outputs)")
@@ -58,11 +61,21 @@ ap.add_argument("--drop", type=float, nargs="*", default=[], help="after the fir
 ap.add_argument("--band", type=int, default=0, help="a landmark keeps only observations within this many keyframes of its first (0 = all)")
 ap.add_argument("--sift", type=int, default=0, help="SIFT features per keyframe image instead of the loop closer's ORB (visloc-rs: 1500); 0 = ORB")
 ap.add_argument("--contrast", type=float, default=0.04, help="SIFT contrast threshold (OpenCV default 0.04; visloc-rs 0.01)")
+ap.add_argument("--lk", action="store_true", help="SIFT positions patch-aligned to their track's oldest view (sift_refine.py's "
+                "<SIFT cache>.lk.pkl); same matches and tracks")
 ap.add_argument("--jobs", type=int, default=os.cpu_count(), help="processes for SIFT and matching (the result does not depend on it)")
 ap.add_argument("--min_obs", type=int, default=3, help="shortest track kept (views)")
 ap.add_argument("--max_lm", type=int, default=150, help="new landmarks per keyframe (subsampled tracks)")
 ap.add_argument("--stereo", type=float, default=0, help="also match cam0 with cam1 in each keyframe, kept within this many px "
                 "of the factory epipolar line (0 = off): the 2-camera baseline gives the solve metric scale without acceleration")
+ap.add_argument("--stereo_keep", action="store_true", help="--causal: tracks with a cam0-cam1 pair in one keyframe skip the "
+                "per-keyframe landmark cap and count from 2 views (only ~2%% of window landmarks carry stereo without it)")
+ap.add_argument("--stereo_guided", type=float, default=0, help="--stereo: match cam0-cam1 only among pairs within --stereo px of "
+                "the epipolar line and 0.3-zmax m deep, mutual best with ratio 0.8 there, SIFT distance below this (0 = whole-image "
+                "ratio test); the cams are 75 deg apart, so the whole-image test keeps ~7 near pairs per keyframe")
+ap.add_argument("--focal_online", type=float, default=0, help="each window estimates one focal length per camera (Cal3f, "
+                "principal point fixed) with a prior at the factory value of this relative sigma (0 = off); the LaMAria paper reports "
+                "~0.1%% temperature drift and the trajectory moves 20-40%% ATE per 0.1%% (dev focal sweep)")
 ap.add_argument("--stereo_zmax", type=float, default=0, help="keep stereo matches nearer than this (m, 0 = all): far "
                 "stereo depth mostly measures the rig's toe-in error (1% scale at 18 m per 0.004 deg), not depth")
 ap.add_argument("--toe", type=float, default=0, help="rotate cam1 by this many deg about the toe-in axis (normal to the "
@@ -97,11 +110,33 @@ ap.add_argument("--toe_kf", type=float, nargs=2, default=None, metavar=("Q", "GA
 ap.add_argument("--odo_scale", type=float, default=None, help="--odo_sigma: the odo link's translation times a scale state "
                 "per 60 s piece (random walk of this sigma between pieces): Basalt's shape, a scale that only changes slowly")
 ap.add_argument("--toe_mem", type=float, default=0, help="--toe_online: measure from the last this many seconds (0 = all so far)")
+ap.add_argument("--lc_vlad", help="--online_loops: VLAD vocabulary (vlad.py, from training walks only); each new keyframe is "
+                "also tried against its --lc_topk most similar older keyframes by appearance, not only the nearest by the "
+                "drifting estimate")
+ap.add_argument("--lc_topk", type=int, default=5)
+ap.add_argument("--lc_kernel", type=float, default=1.0, help="--online_loops: Cauchy width of the loop edge factors in "
+                "sigmas (0: plain Gaussian); at 1 an edge measuring 5 sigma of real drift weighs 1/26")
+ap.add_argument("--lc_oracle", help="DIAGNOSIS ONLY (GT walks whose GT is in our IMU frame, R_01-R_10): the loop edges found "
+                "stay the same, but each takes the GT relative pose of its two keyframes from this TUM file instead of PnP's")
+ap.add_argument("--no_odo", action="store_true", help="no Basalt odometry link: Basalt's steps already contain the IMU the "
+                "window preintegrates itself, so the link counts it twice")
+ap.add_argument("--marg_prior", action="store_true", help="--causal: the window's first keyframe gets the previous window's "
+                "marginal of its dropped past (Schur complement of the dropped states and of the landmarks only they see; "
+                "landmarks still in view drop their old observations, as OKVIS) instead of a hard 1e-4 prior")
+ap.add_argument("--gba", type=float, default=0, help="--causal: every this many s of walk, once a loop edge has joined since "
+                "the last one, a full BA over all keyframes so far on a second solver thread; its result moves the trajectory "
+                "when it is ready (0 = off); one more over the whole walk at the end for the final output if the walk has a "
+                "loop edge. Without a loop it only repeats the windows' factors over fewer landmarks, and loses to them")
+ap.add_argument("--gba_lm", type=int, default=0, help="--gba: landmarks per keyframe (the longest tracks; 0 = --max_lm, as the windows)")
+ap.add_argument("--gba_iters", type=int, default=30, help="--gba: LM iterations (10 left the 1200-keyframe solves unconverged)")
 ap.add_argument("--live_scale", action="store_true", help="--causal: carry the live pose from the newest keyframe with "
                 "Basalt's motion scaled by the window's own scale of it (keyframe path length ratio), not Basalt's scale")
 ap.add_argument("--revisits", help="second pass: revisit matches (revisit.py's .revisits.npz) join the tracks; start it "
                 "from revisit.py's loop-corrected trajectory (--init), or the revisit observations fail the checks")
 a = ap.parse_args()
+if a.no_odo:
+    a.odo_sigma = None
+assert not (a.marg_prior or a.gba) or a.causal, "--marg_prior and --gba are online (--causal) options"
 
 db = pickle.load(open(a.run + ".loopdb.pkl", "rb"))
 kfs = db["kfs"]
@@ -116,7 +151,7 @@ for c in (0, 1):
     T = np.array(y["Tic"], float)
     Rd = cv2.Rodrigues(np.deg2rad(cal[1 + 3 * c: 4 + 3 * c]))[0]
     Tbc[c] = np.block([[Rd @ T[:3, :3], (Rd @ T[:3, 3])[:, None]], [np.zeros((1, 3)), np.ones((1, 1))]])
-NOISE = DEFAULT_NOISE[:2] + (a.abrw, DEFAULT_NOISE[3])
+NOISE = DEFAULT_NOISE[:2] + (a.abrw, a.gbrw)
 imu = IMUHandler(f"{base}/imu_rect.txt" if a.imu_rect else f"{base}/imu.txt", noise=NOISE)
 imu.t = imu.t - cal[0] * 1e-3
 # shortcut: a step from 10x to 1x at --warmup s, not visloc-rs's decay; upgrade if warm-up helps on the dev walks
@@ -155,6 +190,9 @@ if a.sift:
         print(f"SIFT: {np.mean([len(f[0]['qpts']) for f in feats]):.0f} per image, {time.time() - t0:.0f}s", flush=True)
     for k, f in zip(kfs, feats):
         k["v"] = f
+    if a.lk:   # sift_refine.py needs the match cache first, so the matches stay those of SIFT's own positions
+        for k, q in zip(kfs, pickle.load(open(fcache + ".lk.pkl", "rb"))):
+            k["v"] = {c: dict(k["v"][c], qpts=q[c]) for c in (0, 1)}
 
 # ---- matches across keyframes, verified by an essential matrix (independent of the odometry) ----
 t0 = time.time()
@@ -185,9 +223,33 @@ def components():
 
 cache = a.run + (f".sift{a.sift}c{a.contrast}m{a.min_obs}" if a.sift else "") + f".tracks{'_'.join(map(str, a.offsets))}" \
     + (f"s{a.stereo:g}" if a.stereo else "") + (f"t{a.toe:g}" if a.toe and a.stereo else "") + (f"z{a.stereo_zmax:g}" if a.stereo_zmax and a.stereo else "") \
+    + (f"g{a.stereo_guided:g}" if a.stereo_guided and a.stereo else "") \
     + (".edges" if a.causal else "") + ".r.pkl"   # depends only on the run, features, offsets and stereo; .r: with each set's root
 T01 = inv(Tbc[0]) @ Tbc[1]   # cam1 -> cam0: X0 = R X1 + t
 E01 = np.cross(np.eye(3), T01[:3, 3]) @ T01[:3, :3]   # [t]x R: x0^T E x1 = 0 in normalised coordinates
+
+
+def stereo_guided(v0, v1):
+    """--stereo_guided: [(cam0 feature, cam1 feature)] mutual best SIFT pairs among those on each other's epipolar line
+    (Sampson < --stereo px) at 0.3-zmax m, ratio 0.8 against the other candidates on the line, distance < --stereo_guided"""
+    x0 = np.c_[v0["qpts"], np.ones(len(v0["qpts"]))] @ inv(Ks[0]).T; x1 = np.c_[v1["qpts"], np.ones(len(v1["qpts"]))] @ inv(Ks[1]).T
+    l0, l1 = x1 @ E01.T, x0 @ E01
+    den = l0[None, :, 0] ** 2 + l0[None, :, 1] ** 2 + l1[:, None, 0] ** 2 + l1[:, None, 1] ** 2
+    i, j = np.nonzero(np.sqrt((x0 @ E01 @ x1.T) ** 2 / den) * Ks[0][0, 0] < a.stereo)
+    Xh = cv2.triangulatePoints(np.eye(3, 4), inv(T01)[:3], x0[i, :2].T, x1[j, :2].T); z = Xh[2] / Xh[3]
+    ok = (z > 0.3) & (z < (a.stereo_zmax or np.inf)); i, j = i[ok], j[ok]
+    D = np.full((len(x0), len(x1)), np.inf)
+    d0, d1 = v0["qdesc"].astype(np.float64), v1["qdesc"].astype(np.float64)
+    D[i, j] = np.sqrt(np.maximum((d0[i] ** 2).sum(1) + (d1[j] ** 2).sum(1) - 2 * (d0[i] * d1[j]).sum(1), 0))
+    b0, b1, out = D.argmin(1), D.argmin(0), []
+    for q in np.nonzero(D.min(1) < a.stereo_guided)[0]:
+        t = b0[q]
+        if b1[t] != q:
+            continue
+        r_, c_ = np.sort(D[q][np.isfinite(D[q])]), np.sort(D[:, t][np.isfinite(D[:, t])])
+        if (len(r_) < 2 or r_[0] < 0.8 * r_[1]) and (len(c_) < 2 or c_[0] < 0.8 * c_[1]):
+            out.append((int(q), int(t)))
+    return out
 try:
     tracks, n_pairs = pickle.load(open(cache, "rb"))
 except FileNotFoundError:
@@ -226,7 +288,14 @@ except FileNotFoundError:
                 union((i, c, fi), (j, c, fj))
             n_pairs += 1
         v0, v1 = kfs[j]["v"].get(0), kfs[j]["v"].get(1)
-        if a.stereo and v0 is not None and v1 is not None and len(v0["qdesc"]) >= 20 and len(v1["qdesc"]) >= 20:
+        if a.stereo and a.stereo_guided and v0 is not None and v1 is not None and len(v0["qdesc"]) >= 20 and len(v1["qdesc"]) >= 20:
+            st_pairs = stereo_guided(v0, v1)
+            n_stereo += len(st_pairs)
+            if a.causal:
+                edges[j].append((j, -1, st_pairs))
+            for f0, f1 in st_pairs if not a.causal else ():
+                union((j, 0, f0), (j, 1, f1))
+        elif a.stereo and v0 is not None and v1 is not None and len(v0["qdesc"]) >= 20 and len(v1["qdesc"]) >= 20:
             good = [m for m, m2 in (p for p in bf.knnMatch(v0["qdesc"], v1["qdesc"], k=2) if len(p) == 2)
                     if m.distance < 0.8 * m2.distance]
             if good:
@@ -269,17 +338,23 @@ def replay(upto):
     replayed = max(replayed, upto)
 
 
-def window_tracks(ks):
-    """--causal: tracks of one window, from its keyframes' nodes, capped per keyframe like the full-walk tracks"""
+def window_tracks(ks, cap=None):
+    """--causal: tracks of one window, from its keyframes' nodes, capped per keyframe (default --max_lm) like the full-walk tracks"""
     groups = {}
     for k in ks:
         for node in nodes_by_kf.get(k, ()):
             groups.setdefault(find(node), []).append(node)
-    trs = [sorted(v) for v in groups.values() if len(v) >= a.min_obs and len({(k, c) for k, c, _ in v}) == len(v)]
+    trs = [sorted(v) for v in groups.values() if len(v) >= (2 if a.stereo_keep and is_st(v) else a.min_obs)
+           and len({(k, c) for k, c, _ in v}) == len(v)]
     by = {}
     for ti, tr in enumerate(trs):
         by.setdefault(tr[0][0], []).append(ti)
-    return trs, {ti for ts_ in by.values() for ti in sorted(ts_, key=lambda ti: -len(trs[ti]))[:a.max_lm]}
+    keep_ = {ti for ts_ in by.values() for ti in sorted(ts_, key=lambda ti: -len(trs[ti]))[:cap or a.max_lm]}
+    return trs, keep_ | ({ti for ti, tr in enumerate(trs) if is_st(tr)} if a.stereo_keep else set())
+
+
+def is_st(obs):   # a keyframe sees it in both cameras
+    return bool({k for k, c, _ in obs if c == 0} & {k for k, c, _ in obs if c == 1})
 if a.revisits:
     rv = np.load(a.revisits)
     parent = {}
@@ -302,6 +377,10 @@ print(f"matching: {n_pairs} verified pairs, {len(tracks)} tracks, {len(keep)} ke
 
 # ---- windows ----
 NOISE_PX = gtsam.noiseModel.Robust.Create(gtsam.noiseModel.mEstimator.Huber.Create(1.345), gtsam.noiseModel.Isotropic.Sigma(2, a.px))
+if os.environ.get("WBA_FSCALE"):   # diagnosis: model both cameras' focal length this factor off (sensitivity of the trajectory and of WBA_FOCAL)
+    for c in (0, 1):
+        Ks[c][:2, :2] *= float(os.environ["WBA_FSCALE"])
+est_f = {}   # --focal_online: newest window's focal per camera (px)
 gK = {c: gtsam.Cal3_S2(Ks[c][0, 0], Ks[c][1, 1], 0.0, Ks[c][0, 2], Ks[c][1, 2]) for c in (0, 1)}
 gB = {c: gtsam.Pose3(Tbc[c]) for c in (0, 1)}
 Tbl = dict(Tbc)   # live body->camera: cam1 follows --toe_online's measurement
@@ -341,6 +420,25 @@ def seg(k):
 
 est_D = {(c, s): gtsam.Rot3() for c in (0, 1) for s in range(EXT)}
 CAM_TIE = gtsam.noiseModel.Isotropic.Sigma(6, 1e-6)
+
+
+CW_TIE = gtsam.noiseModel.Isotropic.Sigma(6, 1e-4)   # --focal_online: CAM_TIE's 1e-6 stalls LM at the first windows' large start error
+
+
+def CW(k, c):   # --focal_online: camera pose of keyframe k, camera c
+    return gtsam.symbol("w", 2 * k + c)
+
+
+def FK(c):   # --focal_online: camera c's focal (Cal3f)
+    return gtsam.symbol("f", c)
+
+
+def focal_prior(f0):
+    def f(this, v, H):
+        if H is not None:
+            H[0] = np.eye(1)
+        return np.array([v.atCal3f(this.keys()[0]).f() - f0])
+    return f
 D_ROT = np.vstack([np.eye(3), np.zeros((3, 3))])   # a rotation increment as a Pose3 increment (rotation first)
 
 
@@ -402,6 +500,19 @@ def triangulate(obs, T):
 
 lm_keep = {}   # --lm_keep: track root -> (anchor keyframe, landmark in its body frame)
 lm_at, lc_edges = {}, []   # --online_loops: (k, c, f) -> landmark in keyframe k's body frame; edges
+if a.lc_vlad:
+    from vlad import encode as vlad_encode
+    VOCAB = np.load(a.lc_vlad)
+    VL = np.zeros((n, 2 * VOCAB.size), np.float32)   # keyframe -> its two cameras' VLAD, filled in keyframe order
+vl_done = [-1]
+
+
+def vlad_upto(k):
+    """--lc_vlad: VLAD of every keyframe up to k (each from its own images only, so causal)"""
+    for j in range(vl_done[0] + 1, k + 1):
+        VL[j] = np.r_[[vlad_encode(kfs[j]["v"][c]["qdesc"] if kfs[j]["v"].get(c) is not None else np.zeros((0, 128), np.float32), VOCAB)
+                       for c in (0, 1)]].ravel()
+    vl_done[0] = max(vl_done[0], k)
 toe_kf = [0.0, 0.5 ** 2, None, 0]   # --toe_kf: mean (deg), variance, time of the last update, first row not yet used
 est_s = {}   # --odo_scale: scale per 60 s piece
 cur_toe, toe_rows = None, []   # --toe_online: newest measurement (deg, None until measured); (t, 1/Z_motion, 1/Z_stereo)
@@ -546,7 +657,26 @@ def lc_edge(k3, c3, f3, k2, c2, f2):
     if np.linalg.norm(dev[:3, 3]) > a.lc_gate[0] + a.lc_gate[1] * abs(kt[k2] - kt[k3]) or \
             np.degrees(np.linalg.norm(Rot.from_matrix(dev[:3, :3]).as_rotvec())) > a.lc_gate[2]:
         return None
+    if a.lc_oracle:
+        rel = inv(gt_pose(kt[k3])) @ gt_pose(kt[k2])
     return k3, k2, rel
+
+
+if a.lc_oracle:
+    _g = np.loadtxt(a.lc_oracle)
+    _gs = Slerp(_g[:, 0], Rot.from_quat(_g[:, 4:8]))
+
+
+if a.bg_oracle:
+    _bo = np.loadtxt(a.bg_oracle)
+def gt_pose(t):   # --lc_oracle: GT body pose at time t (s), interpolated
+    T_ = np.eye(4); T_[:3, :3] = _gs(t).as_matrix(); T_[:3, 3] = [np.interp(t, _g[:, 0], _g[:, i]) for i in (1, 2, 3)]
+    return T_
+
+
+def lc_noise():   # loop edge factor: 0.29 deg / 0.1 m, Cauchy --lc_kernel (0: none)
+    base = gtsam.noiseModel.Diagonal.Sigmas(np.r_[np.full(3, 0.005), np.full(3, 0.1)])
+    return gtsam.noiseModel.Robust.Create(gtsam.noiseModel.mEstimator.Cauchy.Create(a.lc_kernel), base) if a.lc_kernel else base
 
 
 def close_loops(new):
@@ -557,7 +687,12 @@ def close_loops(new):
         if not len(old):
             continue
         d = np.linalg.norm(np.array([est_T[k][:2, 3] for k in old]) - est_T[kb][:2, 3], axis=1)
-        for ka in old[np.argsort(d)[:a.lc_cands]][np.sort(d)[:a.lc_cands] < a.lc_dist].tolist():
+        cand = old[np.argsort(d)[:a.lc_cands]][np.sort(d)[:a.lc_cands] < a.lc_dist].tolist()
+        if a.lc_vlad:   # by appearance too: found however far the estimate has drifted (the checks below still apply)
+            vlad_upto(kb)
+            sim = VL[0:kb - a.lc_min_gap:2] @ VL[kb]   # rows = old, without a copy
+            cand = list(dict.fromkeys(cand + old[np.argsort(-sim)[:a.lc_topk]].tolist()))
+        for ka in cand:
             for ca in (0, 1):
                 for cb in (0, 1):
                     if (est_T[ka] @ Tbl[ca])[:3, 2] @ (est_T[kb] @ Tbl[cb])[:3, 2] < np.cos(np.radians(60)):
@@ -577,8 +712,7 @@ def close_loops(new):
     step = gtsam.noiseModel.Diagonal.Sigmas(np.r_[np.full(3, 2e-4), np.full(3, 0.02)])
     for k in range(top):
         g.add(gtsam.BetweenFactorPose3(X(k), X(k + 1), gtsam.Pose3(inv(est_T[k]) @ est_T[k + 1]), step))
-    loop = gtsam.noiseModel.Robust.Create(gtsam.noiseModel.mEstimator.Cauchy.Create(1.0),
-                                          gtsam.noiseModel.Diagonal.Sigmas(np.r_[np.full(3, 0.005), np.full(3, 0.1)]))
+    loop = lc_noise()
     for k3, k2, rel in lc_edges:
         g.add(gtsam.BetweenFactorPose3(X(k3), X(k2), gtsam.Pose3(rel), loop))
     res = gtsam.LevenbergMarquardtOptimizer(g, vals, gtsam.LevenbergMarquardtParams()).optimize()
@@ -587,6 +721,111 @@ def close_loops(new):
         est_v[k] = Tn[:3, :3] @ est_T[k][:3, :3].T @ est_v[k]
         est_T[k] = Tn
     return len(lc_edges) - n_before
+
+
+cur_prior, prev_win, n_hard = None, None, 0   # --marg_prior: (k0, pose cov, velocity cov, bias cov, k0's rotation when
+                                              # marginalised); the last window's (graph, result, keyframes, landmarks); fallbacks
+
+
+def past_values(r_, keys):
+    vals = gtsam.Values()
+    for key in keys:
+        ch = chr(gtsam.Symbol(key).chr())
+        if ch == "x":
+            vals.insert(key, r_.atPose3(key))
+        elif ch == "v":
+            vals.insert(key, r_.atVector(key))
+        elif ch == "b":
+            vals.insert(key, r_.atConstantBias(key))
+        else:
+            vals.insert(key, gtsam.Point3(*r_.atPoint3(key)))
+    return vals
+
+
+def marg_prior(k0):
+    """--marg_prior: keyframe k0's pose, velocity and bias marginals from the previous window's factors on the past this
+    window drops (its prior, IMU and odo steps up to k0, landmarks seen only before k0); landmarks still in view lose
+    their old observations instead (OKVIS). Block-diagonal with each block doubled: never more confident than the joint."""
+    g_, r_, ks_, lmo_ = prev_win
+    drop = [k for k in ks_ if k < k0]
+    if not drop or k0 not in ks_:
+        return None
+    D = {s_(k) for k in drop for s_ in (X, V, B)}
+    S = {X(k0), V(k0), B(k0)}
+    for Lo in ({L(ti) for ti, obs in lmo_.items() if all(o[0] < k0 for o in obs)}, set()):   # without landmarks if that fails
+        sub, used = gtsam.NonlinearFactorGraph(), set()
+        for i in range(g_.size()):
+            fk = set(g_.at(i).keys())
+            if fk <= D | S | Lo and fk & (D | Lo):
+                sub.add(g_.at(i)); used |= fk
+        if not S <= used:
+            return None
+        try:
+            M = gtsam.Marginals(sub, past_values(r_, used))
+            return (k0, 2 * M.marginalCovariance(X(k0)), 2 * M.marginalCovariance(V(k0)), 2 * M.marginalCovariance(B(k0)),
+                    r_.atPose3(X(k0)).rotation().matrix())
+        except RuntimeError:
+            continue
+    return None
+
+
+gba_next, gba_busy, gba_pending, n_gba, gba_lc = a.gba, -np.inf, None, 0, 0   # --gba: walk time of the next run, its
+                                                                              # thread's clock; loop edges it last saw
+
+
+def global_ba(top):
+    """--gba: one LM solve over keyframes 0..top with the window's factor types: IMU (and odo) steps, the --gba_lm longest
+    tracks per keyframe, the loop edges so far. None if it fails."""
+    ks_g = list(range(top + 1)); kset_g = set(ks_g)
+    TCW.clear()
+    trs, keep_g = window_tracks(ks_g, a.gba_lm)
+    g, vals = gtsam.NonlinearFactorGraph(), gtsam.Values()
+    g.add(gtsam.PriorFactorPose3(X(0), gtsam.Pose3(est_T[0]), gtsam.noiseModel.Isotropic.Sigma(6, 1e-4)))
+    g.add(gtsam.PriorFactorVector(V(0), est_v[0], gtsam.noiseModel.Isotropic.Sigma(3, 0.1)))
+    g.add(gtsam.PriorFactorConstantBias(B(0), est_b[0], gtsam.noiseModel.Diagonal.Sigmas(np.r_[0.05 * np.ones(3), 0.005 * np.ones(3)])))
+    for k in ks_g:
+        vals.insert(X(k), gtsam.Pose3(est_T[k])); vals.insert(V(k), est_v[k]); vals.insert(B(k), est_b[k])
+        if k:
+            pim = (imu_warm if kt[k] - kt[0] < a.warmup else imu).preintegrate(kt[k - 1], kt[k], est_b[k - 1])
+            g.add(gtsam.CombinedImuFactor(X(k - 1), V(k - 1), X(k), V(k), B(k - 1), B(k), pim))
+            if a.odo_sigma:
+                g.add(gtsam.BetweenFactorPose3(X(k - 1), X(k), gtsam.Pose3(inv(odo[k - 1]) @ odo[k]),
+                                               gtsam.noiseModel.Diagonal.Sigmas(np.r_[a.odo_sigma[0] * np.ones(3), a.odo_sigma[1] * np.ones(3)])))
+    n_l = 0
+    for ti in keep_g:
+        obs = [o for o in trs[ti] if o[0] in kset_g]
+        Xw = triangulate(obs, est_T) if len(obs) >= a.min_obs else None
+        if Xw is None:
+            continue
+        for k, c, f in obs:
+            g.add(gtsam.GenericProjectionFactorCal3_S2(gtsam.Point2(*kfs[k]["v"][c]["qpts"][f]), NOISE_PX, X(k), L(ti), gK[c], gBk.get((k, c), gB[c])))
+        vals.insert(L(ti), gtsam.Point3(*Xw)); n_l += 1
+    loop = lc_noise()
+    for k3, k2, rel in lc_edges:
+        if k3 <= top and k2 <= top:
+            g.add(gtsam.BetweenFactorPose3(X(k3), X(k2), gtsam.Pose3(rel), loop))
+    p = gtsam.LevenbergMarquardtParams(); p.setMaxIterations(a.gba_iters); p.setRelativeErrorTol(a.lm_rtol)
+    try:
+        opt = gtsam.LevenbergMarquardtOptimizer(g, vals, p); r = opt.optimize()
+    except RuntimeError as e:
+        print(f"  global BA to keyframe {top} failed: {e}", flush=True)
+        return None
+    print(f"  global BA over {top + 1} keyframes, {n_l} landmarks, {len(lc_edges)} loop edges: error {g.error(vals):.4g} -> "
+          f"{g.error(r):.4g} in {opt.iterations()} of {a.gba_iters} iterations", flush=True)
+    return {k: (r.atPose3(X(k)).matrix(), r.atVector(V(k)), r.atConstantBias(B(k))) for k in ks_g}
+
+
+def gba_apply(res):
+    """keyframes up to the global BA's newest take its states; newer ones move rigidly with that newest one (as a loop
+    closure moves them); landmarks are body-local, so they ride along"""
+    top = max(res)
+    Cc = res[top][0] @ inv(est_T[top])
+    for k in list(est_T):
+        if k <= top:
+            est_T[k], est_v[k], est_b[k] = res[k]
+        else:
+            est_T[k] = Cc @ est_T[k]; est_v[k] = Cc[:3, :3] @ est_v[k]
+    TCW.clear()
 
 
 if a.init:   # batch pass after the recording (visloc-rs lamaria_batch_ba.py): one solve from a finished trajectory
@@ -607,6 +846,8 @@ t_run = time.time()
 w_end = kt[-1] if a.span <= 0 else kt[0] + a.every   # span 0: one window over the whole walk
 n_win, wins, lc_done, toe_done = 0, [], -1, -1   # wins: (time its result is ready, window end, correction of its newest keyframe)
 while True:
+    if gba_pending is not None and max(w_end, wins[-1][0] if wins else -np.inf) >= gba_pending[0]:   # ready by this window's start
+        gba_apply(gba_pending[1]); gba_pending = None
     last = int(np.searchsorted(kt, w_end, side="right")) - 1
     first = 0 if a.span <= 0 else int(np.searchsorted(kt, w_end - a.span))
     ks = list(range(first, last + 1))
@@ -632,6 +873,9 @@ while True:
     kset = set(ks)
     t_win = time.time(); TM = {}; IT = 0   # WBA_TIMES: per-window stage times (diagnosis), LM iterations
     TCW.clear()
+    if a.marg_prior and prev_win is not None and ks[0] > prev_win[2][0] and (cur_prior is None or cur_prior[0] != ks[0]):
+        cur_prior = marg_prior(ks[0])
+        n_hard += cur_prior is None
     if a.causal:
         replay(last)
         tracks, keep = window_tracks(ks)
@@ -639,7 +883,7 @@ while True:
     lm_obs, lm_X = {}, {}   # landmark -> observations used, initial point
     for ti in keep:
         obs = [o for o in tracks[ti] if o[0] in kset and (not a.band or o[0] - tracks[ti][0][0] <= a.band)]
-        if len(obs) < a.min_obs:
+        if len(obs) < (2 if a.stereo_keep and is_st(obs) else a.min_obs):
             continue
         kept = lm_keep.get(find(tracks[ti][0])) if a.lm_keep else None
         Xw = None
@@ -673,10 +917,20 @@ while True:
         TM["triangulate"] = time.time() - t_win - sum(TM.values())
         g, vals = gtsam.NonlinearFactorGraph(), gtsam.Values()
         k0 = ks[0]
-        g.add(gtsam.PriorFactorPose3(X(k0), gtsam.Pose3(est_T[k0]), gtsam.noiseModel.Isotropic.Sigma(6, 1e-4)))
-        g.add(gtsam.PriorFactorVector(V(k0), est_v[k0], gtsam.noiseModel.Isotropic.Sigma(3, 0.1)))
-        g.add(gtsam.PriorFactorConstantBias(B(k0), est_b[k0],
-                                            gtsam.noiseModel.Diagonal.Sigmas(np.r_[0.05 * np.ones(3), 0.005 * np.ones(3)])))
+        if cur_prior is not None and cur_prior[0] == k0:   # --marg_prior: the dropped past's marginal, at the current estimate
+            Rc = est_T[k0][:3, :3] @ cur_prior[4].T   # velocity covariance is in the world frame: turn it with any move since
+            g.add(gtsam.PriorFactorPose3(X(k0), gtsam.Pose3(est_T[k0]), gtsam.noiseModel.Gaussian.Covariance(cur_prior[1])))
+            g.add(gtsam.PriorFactorVector(V(k0), est_v[k0], gtsam.noiseModel.Gaussian.Covariance(Rc @ cur_prior[2] @ Rc.T)))
+            g.add(gtsam.PriorFactorConstantBias(B(k0), est_b[k0], gtsam.noiseModel.Gaussian.Covariance(cur_prior[3])))
+            if os.environ.get("WBA_PRIOR"):   # diagnosis: the marginal prior's std (rotation deg, position m, velocity m/s, gyro bias)
+                sd = np.sqrt(np.diag(cur_prior[1]))
+                print(f"  prior on kf {k0}: rot {np.degrees(sd[:3]).round(3)} deg pos {sd[3:].round(3)} m vel "
+                      f"{np.sqrt(np.diag(cur_prior[2])).round(3)} m/s gyro bias {np.sqrt(np.diag(cur_prior[3]))[3:].round(5)}", flush=True)
+        else:
+            g.add(gtsam.PriorFactorPose3(X(k0), gtsam.Pose3(est_T[k0]), gtsam.noiseModel.Isotropic.Sigma(6, 1e-4)))
+            g.add(gtsam.PriorFactorVector(V(k0), est_v[k0], gtsam.noiseModel.Isotropic.Sigma(3, 0.1)))
+            g.add(gtsam.PriorFactorConstantBias(B(k0), est_b[k0],
+                                                gtsam.noiseModel.Diagonal.Sigmas(np.r_[0.05 * np.ones(3), 0.005 * np.ones(3)])))
         if a.odo_scale:
             pcs = sorted({piece(k) for k in ks[1:]})
             for j in pcs:
@@ -686,6 +940,9 @@ while True:
             g.add(gtsam.PriorFactorVector(gtsam.symbol("s", pcs[0]), np.array([est_s[pcs[0]]]), gtsam.noiseModel.Isotropic.Sigma(1, 0.1)))
         for k in ks:
             vals.insert(X(k), gtsam.Pose3(est_T[k])); vals.insert(V(k), est_v[k]); vals.insert(B(k), est_b[k])
+            if a.bg_oracle:
+                g.add(gtsam.PriorFactorConstantBias(B(k), gtsam.imuBias.ConstantBias(est_b[k].accelerometer(), np.array([np.interp(kt[k], _bo[:, 0], _bo[:, i]) for i in (1, 2, 3)])),
+                                                    gtsam.noiseModel.Diagonal.Sigmas(np.r_[np.full(3, 1e3), np.full(3, 1e-6)])))
             if k > k0:
                 pim = (imu_warm if kt[k] - kt[0] < a.warmup else imu).preintegrate(kt[k - 1], kt[k], est_b[k - 1])
                 g.add(gtsam.CombinedImuFactor(X(k - 1), V(k - 1), X(k), V(k), B(k - 1), B(k), pim))
@@ -705,13 +962,31 @@ while True:
             if s:
                 g.add(gtsam.BetweenFactorRot3(Ds(c, s - 1), Ds(c, s), gtsam.Rot3(),
                                               gtsam.noiseModel.Isotropic.Sigma(3, np.radians(a.ext_seg_sigma))))
+        if a.focal_online:   # camera poses tied to the body, so the projection factor can take the focal as a variable
+            for c in (0, 1):
+                f0 = Ks[c][0, 0]
+                vals.insert(FK(c), gtsam.Cal3f(est_f.get(c, f0), Ks[c][0, 2], Ks[c][1, 2]))
+                g.add(gtsam.CustomFactor(gtsam.noiseModel.Isotropic.Sigma(1, a.focal_online * f0), [FK(c)], focal_prior(f0)))
+            for k in {k for obs in lm_obs.values() for k, _, _ in obs}:
+                for c in (0, 1):
+                    vals.insert(CW(k, c), gtsam.Pose3(est_T[k]).compose(gBk.get((k, c), gB[c])))
+                    g.add(gtsam.BetweenFactorPose3(X(k), CW(k, c), gBk.get((k, c), gB[c]), CW_TIE))
         for ti, obs in lm_obs.items():
             for k, c, f in obs:
                 z = gtsam.Point2(*kfs[k]["v"][c]["qpts"][f])
+                if a.focal_online:   # GeneralSFMFactor stalls LM on a point behind its camera (GenericProjectionFactor does not): skip those
+                    if (inv(est_T[k] @ gBk.get((k, c), gB[c]).matrix()) @ np.r_[lm_X[ti], 1])[2] > 0.05:
+                        g.add(gtsam.GeneralSFMFactor2Cal3f(z, NOISE_PX, CW(k, c), L(ti), FK(c)))
+                    continue
                 g.add(gtsam.GenericProjectionFactorCal3_S2(z, NOISE_PX, Cs(k, c), L(ti), gK[c]) if EXT else
                       gtsam.GenericProjectionFactorCal3_S2(z, NOISE_PX, X(k), L(ti), gK[c], gBk.get((k, c), gB[c])))
             vals.insert(L(ti), gtsam.Point3(*lm_X[ti]))
         n_lm = len(lm_obs)
+        if os.environ.get("WBA_STEREO"):   # diagnosis: landmarks seen by both cameras of one keyframe (the only stereo baseline in the window)
+            st_lm = [ti for ti, obs in lm_obs.items() if len({k for k, c, _ in obs if c == 0} & {k for k, c, _ in obs if c == 1})]
+            raw = sum(len(pr) for k in ks for i_, c_, pr in edges[k] if c_ < 0) if a.causal else 0
+            print(f"  stereo: {len(st_lm)} of {n_lm} landmarks ({len(st_lm) / max(len(ks), 1):.1f} per kf), {raw} raw cam0-cam1 matches in the window "
+                  f"({raw / max(len(ks), 1):.1f} per kf); toe {cur_toe}", flush=True)
         p = gtsam.LevenbergMarquardtParams(); p.setMaxIterations(a.iters); p.setRelativeErrorTol(a.lm_rtol)
         try:
             opt = gtsam.LevenbergMarquardtOptimizer(g, vals, p)
@@ -723,12 +998,34 @@ while True:
             TM["build"] = time.time() - t_win - sum(TM.values())
             e0, r = g.error(vals), opt.optimize()
             TM["solve"] = time.time() - t_win - sum(TM.values())
-            if a.span <= 0:
+            if a.span <= 0 or os.environ.get("WBA_ERRS"):
                 print(f"  solve: error {e0:.4g} -> {opt.error():.4g} in {opt.iterations()} of {a.iters} iterations", flush=True)
             for k in ks:
                 est_T[k] = r.atPose3(X(k)).matrix(); est_v[k] = r.atVector(V(k)); est_b[k] = r.atConstantBias(B(k))
+            if a.focal_online:
+                est_f.update({c: r.atCal3f(FK(c)).f() for c in (0, 1)})
             TCW.clear()
+            if os.environ.get("WBA_FOCAL"):   # diagnosis: per camera, focal scale error the solved window leaves as radial residual (newest 32 s / all)
+                out = []
+                for c in (0, 1):
+                    for newest in (True, False):
+                        num = den = 0.0
+                        for ti, obs in lm_obs.items():
+                            Xw = np.r_[np.asarray(r.atPoint3(L(ti))), 1]
+                            for k, c_, f in obs:
+                                if c_ != c or (newest and kt[k] < kt[last] - 32):
+                                    continue
+                                Pc = (inv(est_T[k] @ Tbl[c]) @ Xw)[:3]
+                                if Pc[2] < 0.3:
+                                    continue
+                                d = Ks[c][:2, :2] @ (Pc[:2] / Pc[2])   # predicted pixel minus principal point
+                                res = kfs[k]["v"][c]["qpts"][f] - (d + Ks[c][:2, 2])
+                                if res @ res < 9:
+                                    num += res @ d; den += d @ d
+                        out.append(num / max(den, 1e-9) * 100)
+                print(f"  focal err % cam0 newest {out[0]:+.3f} all {out[1]:+.3f} | cam1 newest {out[2]:+.3f} all {out[3]:+.3f}", flush=True)
             IT = opt.iterations()
+            prev_win = (g, r, ks, lm_obs)
             if a.lm_keep:
                 for ti, ob in lm_obs.items():
                     k_ = ob[0][0]
@@ -778,17 +1075,31 @@ while True:
         max(sum(np.linalg.norm(odo[k][:3, 3] - odo[k - 1][:3, 3]) for k in ks[1:]), 1e-9) if a.live_scale else 1.0
     wins.append((t_ready, w_end, C, est_T[last], odo[last], sc))
     n_win += 1
+    if a.gba and gba_pending is None and kt[last] - kt[0] >= gba_next and t_ready >= gba_busy and len(lc_edges) > gba_lc:
+        gba_lc = len(lc_edges)
+        t_ = time.time(); res_g = global_ba(last); dur = time.time() - t_   # its own thread: not on the window clock
+        gba_busy, gba_next = t_ready + dur, kt[last] - kt[0] + a.gba
+        gba_pending = (gba_busy, res_g) if res_g is not None else None
+        n_gba += 1
     bg, ba = np.asarray(est_b[last].gyroscope()), np.asarray(est_b[last].accelerometer())
     print(f"window {n_win} t={w_end - kt[0]:.0f}s kfs {len(ks)} lm {n_lm} gyro bias {np.round(bg * 1e4, 1)}e-4 accel bias {np.round(ba, 3)} "
-          f"{f'loops +{n_lc} ({len(lc_edges)}) ' if a.online_loops else ''}{f'toe {cur_toe if cur_toe is None else round(cur_toe, 3)} ' if a.toe_online else ''}{f'(kf {toe_kf[0]:.3f}+-{np.sqrt(toe_kf[1]):.3f}) ' if a.toe_kf else ''}{f'scale {est_s[max(est_s)]:.3f} ' if a.odo_scale and est_s else ''}({time.time() - t_run:.0f}s)", flush=True)
+          f"{f'loops +{n_lc} ({len(lc_edges)}) ' if a.online_loops else ''}{f'toe {cur_toe if cur_toe is None else round(cur_toe, 3)} ' if a.toe_online else ''}{f'(kf {toe_kf[0]:.3f}+-{np.sqrt(toe_kf[1]):.3f}) ' if a.toe_kf else ''}{f'scale {est_s[max(est_s)]:.3f} ' if a.odo_scale and est_s else ''}{f'focal {(est_f[0] / Ks[0][0, 0] - 1) * 100:+.3f}% {(est_f[1] / Ks[1][0, 0] - 1) * 100:+.3f}% ' if est_f else ''}({time.time() - t_run:.0f}s)", flush=True)
     if last >= n - 1:
         break
     w_end += a.every
     if a.causal and not os.environ.get("WBA_NOSKIP"):   # behind: the newest window end the solver can start on (data up to it exists); WBA_NOSKIP: diagnosis, every window
         w_end = max(w_end, kt[0] + a.every * np.floor((t_ready - kt[0]) / a.every))
 
+if a.marg_prior:
+    print(f"marginal priors: hard prior used {n_hard} times after the first window filled", flush=True)
+if a.gba:   # offline: the final output (.txt) gets one global BA over the whole walk; .first and .causal keep what was live
+    print(f"global BA ran {n_gba} times while walking; {len(lc_edges)} loop edges", flush=True)
+    res_g = global_ba(n - 1) if lc_edges else None
+    if res_g is not None:
+        gba_apply(res_g)
 np.savez(a.out + ".states.npz", t=kt, T=np.array([est_T[k] for k in range(n)]), v=np.array([est_v[k] for k in range(n)]),
-         b=np.array([np.r_[est_b[k].accelerometer(), est_b[k].gyroscope()] for k in range(n)]))   # last window's states, for --init
+         b=np.array([np.r_[est_b[k].accelerometer(), est_b[k].gyroscope()] for k in range(n)]),   # last window's states, for --init
+         lc_k=np.array([e[:2] for e in lc_edges], int).reshape(-1, 2), lc_T=np.array([e[2] for e in lc_edges]).reshape(-1, 4, 4))   # loop edges (diagnosis)
 if a.span <= 0 and r is not None:   # the pass's landmarks: 3D points for revisit.py's PnP
     obs = [o for ti in lm_obs for o in lm_obs[ti]]
     np.savez(a.out + ".lms.npz", obs=np.array(obs, int).reshape(-1, 3),
