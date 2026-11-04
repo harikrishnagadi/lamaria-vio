@@ -14,6 +14,8 @@ import os
 import pickle
 import time
 
+for _v in ("OPENBLAS_NUM_THREADS", "OPENCV_FOR_THREADS_NUM"):   # one thread per pool worker (--jobs of them): a thread per
+    os.environ.setdefault(_v, "1")                              # core in each worker overloaded the 48-core Linux server
 import cv2
 import gtsam
 import numpy as np
@@ -64,6 +66,19 @@ ap.add_argument("--contrast", type=float, default=0.04, help="SIFT contrast thre
 ap.add_argument("--lk", action="store_true", help="SIFT positions patch-aligned to their track's oldest view (sift_refine.py's "
                 "<SIFT cache>.lk.pkl); same matches and tracks")
 ap.add_argument("--jobs", type=int, default=os.cpu_count(), help="processes for SIFT and matching (the result does not depend on it)")
+ap.add_argument("--cross", action="store_true", help="also match cam0 of each earlier keyframe with cam1 of the newer one and "
+                "the reverse at the same offsets (the cams are 75 deg apart: a head turn shows one camera's scene to the other); "
+                "visloc-rs: without them sequence_5_11 loses 7.9 CP")
+ap.add_argument("--guided", action="store_true", help="match each keyframe pair inside the epipolar band of Basalt's relative "
+                "pose (2 + 0.1 px per keyframe of offset, at most 6 px; rotation-only below 5 cm), mutual best with ratio 0.8 among "
+                "the band's candidates and SIFT L2 < 300, optical axes within 75 deg; no essential-matrix RANSAC (visloc-rs's "
+                "lamaria_batch_ba.py). Gives up matching independent of the odometry")
+ap.add_argument("--consistent", action="store_true", help="track building refuses a match that would put two observations of "
+                "one image (keyframe, camera) into one track, instead of dropping the whole conflicting track later (~38%% of "
+                "observations on R_04/R_07 sat in conflicting tracks); matches join in keyframe order, short offsets first")
+ap.add_argument("--verify", choices=["ransac", "prosac"], default="ransac", help="essential-matrix check of each keyframe pair: "
+                "OpenCV RANSAC, or USAC PROSAC on the ratio-sorted matches (~9x faster; R_04 inlier sets differ from RANSAC's "
+                "as much as RANSAC capped at 200 iterations does)")
 ap.add_argument("--min_obs", type=int, default=3, help="shortest track kept (views)")
 ap.add_argument("--max_lm", type=int, default=150, help="new landmarks per keyframe (subsampled tracks)")
 ap.add_argument("--stereo", type=float, default=0, help="also match cam0 with cam1 in each keyframe, kept within this many px "
@@ -98,6 +113,9 @@ ap.add_argument("--online_loops", action="store_true", help="--causal: after eac
                 "window (and the next one's start) onto the old map, as VINS-Mono's loop closure")
 ap.add_argument("--lc_min_gap", type=int, default=64, help="--online_loops: keyframes between the two visits")
 ap.add_argument("--lc_dist", type=float, default=15.0, help="--online_loops: horizontal distance of the two keyframes (m)")
+ap.add_argument("--lc_time", action="store_true", help="--online_loops: loop strides and --lc_min_gap count 2 Hz keyframes "
+                "(scaled by the keyframe rate), so a 4 Hz run tries loops as often and as far back in time as a 2 Hz one; "
+                "without it 4 Hz tries twice per second and accepts revisits 16 s apart instead of 32 s")
 ap.add_argument("--lc_cands", type=int, default=3, help="--online_loops: nearest older keyframes tried per new keyframe")
 ap.add_argument("--lc_gate", type=float, nargs=3, default=[0.3, 0.01, 2.0], metavar=("BASE", "RATE", "MAX_ROT"))
 ap.add_argument("--toe_online", type=float, default=0, help="--causal: measure cam1's toe-in while walking, GT-free as "
@@ -129,6 +147,9 @@ ap.add_argument("--gba", type=float, default=0, help="--causal: every this many 
                 "loop edge. Without a loop it only repeats the windows' factors over fewer landmarks, and loses to them")
 ap.add_argument("--gba_lm", type=int, default=0, help="--gba: landmarks per keyframe (the longest tracks; 0 = --max_lm, as the windows)")
 ap.add_argument("--gba_iters", type=int, default=30, help="--gba: LM iterations (10 left the 1200-keyframe solves unconverged)")
+ap.add_argument("--gba_full", action="store_true", help="offline: after the last window, one batch over the whole walk with every "
+                "track (no per-keyframe cap), no Basalt odo links, and drop passes at 10 px then 3 px; written as <out>.gbafull "
+                "next to the windows' output (option B of results/debate.md)")
 ap.add_argument("--live_scale", action="store_true", help="--causal: carry the live pose from the newest keyframe with "
                 "Basalt's motion scaled by the window's own scale of it (keyframe path length ratio), not Basalt's scale")
 ap.add_argument("--revisits", help="second pass: revisit matches (revisit.py's .revisits.npz) join the tracks; start it "
@@ -207,9 +228,19 @@ def find(x):
     return x
 
 
+imgs = {}   # --consistent: root -> the (keyframe, camera) images its track sees
+
+
 def union(p, q):
     rp, rq = find(p), find(q)
     if rp != rq:
+        if a.consistent:
+            ip, iq = imgs.get(rp, {rp[:2]}), imgs.get(rq, {rq[:2]})
+            if ip & iq:   # both tracks see one image: the match is wrong for at least one of them
+                return
+            imgs.pop(rp, None); imgs.pop(rq, None)
+            big, small = (ip, iq) if len(ip) >= len(iq) else (iq, ip)
+            big |= small; imgs[min(rp, rq)] = big
         parent[max(rp, rq)] = min(rp, rq)
 
 
@@ -223,7 +254,7 @@ def components():
 
 cache = a.run + (f".sift{a.sift}c{a.contrast}m{a.min_obs}" if a.sift else "") + f".tracks{'_'.join(map(str, a.offsets))}" \
     + (f"s{a.stereo:g}" if a.stereo else "") + (f"t{a.toe:g}" if a.toe and a.stereo else "") + (f"z{a.stereo_zmax:g}" if a.stereo_zmax and a.stereo else "") \
-    + (f"g{a.stereo_guided:g}" if a.stereo_guided and a.stereo else "") \
+    + (f"g{a.stereo_guided:g}" if a.stereo_guided and a.stereo else "") + ("p" if a.verify == "prosac" else "") + ("x" if a.cross else "") + ("G" if a.guided else "") \
     + (".edges" if a.causal else "") + ".r.pkl"   # depends only on the run, features, offsets and stereo; .r: with each set's root
 T01 = inv(Tbc[0]) @ Tbc[1]   # cam1 -> cam0: X0 = R X1 + t
 E01 = np.cross(np.eye(3), T01[:3, 3]) @ T01[:3, :3]   # [t]x R: x0^T E x1 = 0 in normalised coordinates
@@ -250,6 +281,61 @@ def stereo_guided(v0, v1):
         if (len(r_) < 2 or r_[0] < 0.8 * r_[1]) and (len(c_) < 2 or c_[0] < 0.8 * c_[1]):
             out.append((int(q), int(t)))
     return out
+def edge_nodes(i, j, c, fi, fj):
+    """the two (keyframe, camera, feature) nodes an edge pair joins: c 0/1 same camera, -1 stereo in keyframe j,
+    2 + ci (--cross) camera ci in keyframe i with the other camera in keyframe j"""
+    if c < 0:
+        return (j, 0, fi), (j, 1, fj)
+    return ((i, c, fi), (j, c, fj)) if c < 2 else ((i, c - 2, fi), (j, 3 - c, fj))
+
+
+def guided_pairs(i, ci, j, cj, tau):
+    """--guided: [(feature in i, feature in j)] for camera ci of keyframe i and cj of keyframe j, inside the epipolar band
+    (tau px) of Basalt's relative pose; mutual best with ratio 0.8 among the band's candidates, SIFT L2 < 300"""
+    vi, vj = kfs[i]["v"].get(ci), kfs[j]["v"].get(cj)
+    if vi is None or vj is None or len(vi["qdesc"]) < 2 or len(vj["qdesc"]) < 2:
+        return []
+    Twi, Twj = kfs[i]["T"] @ Tbc[ci], kfs[j]["T"] @ Tbc[cj]
+    if Twi[:3, 2] @ Twj[:3, 2] < np.cos(np.radians(75)):   # optical axes too far apart to share the scene
+        return []
+    Tij = inv(Twi) @ Twj   # camera j -> camera i: X_i = R X_j + t
+    R, t = Tij[:3, :3], Tij[:3, 3]
+    xi = np.c_[vi["qpts"], np.ones(len(vi["qpts"]))] @ inv(Ks[ci]).T; xj = np.c_[vj["qpts"], np.ones(len(vj["qpts"]))] @ inv(Ks[cj]).T
+    f = Ks[cj][0, 0]   # distances in image j, as visloc-rs (one-sided, not Sampson: Sampson's band is ~sqrt(2) wider)
+    if np.linalg.norm(t) < 0.05:   # nearly pure rotation: the band is around i's point rotated into j
+        pi_ = xi @ R; pi_ = pi_[:, :2] / pi_[:, 2:3]
+        dist = np.linalg.norm(pi_[:, None] - xj[None, :, :2], axis=2) * f
+    else:
+        E = np.cross(np.eye(3), t) @ R   # x_i^T E x_j = 0
+        lj = xi @ E   # epipolar line in image j of each feature of i
+        dist = np.abs(lj @ xj.T) / np.maximum(np.hypot(lj[:, 0], lj[:, 1]), 1e-12)[:, None] * f
+    ii, jj = np.nonzero(dist < tau)
+    if not len(ii):
+        return []
+    D = np.full(dist.shape, np.inf)
+    di, dj = vi["qdesc"].astype(np.float64), vj["qdesc"].astype(np.float64)
+    D[ii, jj] = np.sqrt(np.maximum((di[ii] ** 2).sum(1) + (dj[jj] ** 2).sum(1) - 2 * (di[ii] * dj[jj]).sum(1), 0))
+    bi, bj, out = D.argmin(1), D.argmin(0), []
+    for q in np.nonzero(D.min(0) < 300)[0]:   # features of j
+        p_ = bj[q]
+        if bi[p_] != q:
+            continue
+        col, row = np.sort(D[:, q][np.isfinite(D[:, q])]), np.sort(D[p_][np.isfinite(D[p_])])
+        if (len(col) < 2 or col[0] < 0.8 * col[1]) and (len(row) < 2 or row[0] < 0.8 * row[1]):
+            out.append((int(p_), int(q)))
+    return out
+
+
+def ratio_matches(q, t):
+    """[(query, train)] passing the 0.8 ratio test, in query order, and their distance ratios: bf.knnMatch(k=2)'s matches
+    from one BLAS product (3x faster; identical on 640 R_04 pairs)"""
+    d2 = (q * q).sum(1)[:, None] + (t * t).sum(1)[None] - 2 * q @ t.T
+    i2 = np.argpartition(d2, 1, axis=1)[:, :2]   # column 0: nearest, 1: second
+    dd = np.sqrt(np.maximum(np.take_along_axis(d2, i2, 1), 0))
+    qi = np.nonzero(dd[:, 0] < 0.8 * dd[:, 1])[0]
+    return [(int(x), int(i2[x, 0])) for x in qi], dd[qi, 0] / dd[qi, 1]
+
+
 try:
     tracks, n_pairs = pickle.load(open(cache, "rb"))
 except FileNotFoundError:
@@ -258,6 +344,17 @@ except FileNotFoundError:
     def match_kf(j):
         """keyframe j against the earlier keyframes at the offsets: [(i, c, its inlier (feature in i, feature in j) pairs)]"""
         cv2.setRNGSeed(j)   # RANSAC's samples depend on the keyframe only, not on the process that matched it
+        if a.guided:
+            out = []
+            for d in a.offsets:
+                i = j - d
+                if i < 0:
+                    break
+                for ci, cj in ((0, 0), (1, 1)) + (((0, 1), (1, 0)) if a.cross else ()):
+                    pr = guided_pairs(i, ci, j, cj, min(2.0 + 0.2 * (kfs[j]["t"] - kfs[i]["t"]), 6.0))   # 2 + 0.1 px per 0.5 s
+                    if pr:
+                        out.append((i, ci if ci == cj else 2 + ci, pr))
+            return out
         out = []
         for d in a.offsets:
             i = j - d
@@ -267,15 +364,32 @@ except FileNotFoundError:
                 vi, vj = kfs[i]["v"].get(c), kfs[j]["v"].get(c)
                 if vi is None or vj is None or len(vi["qdesc"]) < 20 or len(vj["qdesc"]) < 20:
                     continue
-                good = [m for m, m2 in (p for p in bf.knnMatch(vj["qdesc"], vi["qdesc"], k=2) if len(p) == 2)
-                        if m.distance < 0.8 * m2.distance]
+                good, ratio = ratio_matches(vj["qdesc"], vi["qdesc"])
                 if len(good) < 15:
                     continue
-                pj = np.float64([vj["qpts"][m.queryIdx] for m in good]); pi = np.float64([vi["qpts"][m.trainIdx] for m in good])
-                E, inl = cv2.findEssentialMat(pi, pj, Ks[c], cv2.RANSAC, 0.999, 1.0)
+                pj = np.float64([vj["qpts"][q] for q, _ in good]); pi = np.float64([vi["qpts"][t] for _, t in good])
+                if a.verify == "prosac":   # PROSAC samples the best ratios first; inliers back in query order
+                    o = np.argsort(ratio, kind="stable")
+                    E, inl = cv2.findEssentialMat(pi[o], pj[o], Ks[c], cv2.USAC_PROSAC, 0.999, 1.0)
+                    inl = None if inl is None else inl[np.argsort(o)]
+                else:
+                    E, inl = cv2.findEssentialMat(pi, pj, Ks[c], cv2.RANSAC, 0.999, 1.0)
                 if E is None or inl is None or inl.sum() < 15:
                     continue
-                out.append((i, c, [(m.trainIdx, m.queryIdx) for m, ok in zip(good, inl.ravel()) if ok]))
+                out.append((i, c, [(t, q) for (q, t), ok in zip(good, inl.ravel()) if ok]))
+            for ci in (0, 1) if a.cross else ():   # (i, ci) with (j, 1 - ci): normalised coordinates, the two cams' intrinsics differ
+                vi, vj = kfs[i]["v"].get(ci), kfs[j]["v"].get(1 - ci)
+                if vi is None or vj is None or len(vi["qdesc"]) < 20 or len(vj["qdesc"]) < 20:
+                    continue
+                good = ratio_matches(vj["qdesc"], vi["qdesc"])[0]
+                if len(good) < 15:
+                    continue
+                ni = cv2.undistortPoints(np.float64([vi["qpts"][t] for _, t in good])[:, None], Ks[ci], None)[:, 0]
+                nj = cv2.undistortPoints(np.float64([vj["qpts"][q] for q, _ in good])[:, None], Ks[1 - ci], None)[:, 0]
+                E, inl = cv2.findEssentialMat(ni, nj, np.eye(3), cv2.RANSAC, 0.999, 1.0 / Ks[1 - ci][0, 0])
+                if E is None or inl is None or inl.sum() < 15:
+                    continue
+                out.append((i, 2 + ci, [(t, q) for (q, t), ok in zip(good, inl.ravel()) if ok]))
         return out
     pool = mp.get_context("fork").Pool(a.jobs)
     edges = []   # --causal: [(i, c, pairs)] per keyframe j, stereo as (j, -1, pairs); unions replayed per window
@@ -285,7 +399,7 @@ except FileNotFoundError:
             if a.causal:
                 edges[j].append((i, c, pairs))
             for fi, fj in pairs if not a.causal else ():
-                union((i, c, fi), (j, c, fj))
+                union(*edge_nodes(i, j, c, fi, fj))
             n_pairs += 1
         v0, v1 = kfs[j]["v"].get(0), kfs[j]["v"].get(1)
         if a.stereo and a.stereo_guided and v0 is not None and v1 is not None and len(v0["qdesc"]) >= 20 and len(v1["qdesc"]) >= 20:
@@ -296,11 +410,10 @@ except FileNotFoundError:
             for f0, f1 in st_pairs if not a.causal else ():
                 union((j, 0, f0), (j, 1, f1))
         elif a.stereo and v0 is not None and v1 is not None and len(v0["qdesc"]) >= 20 and len(v1["qdesc"]) >= 20:
-            good = [m for m, m2 in (p for p in bf.knnMatch(v0["qdesc"], v1["qdesc"], k=2) if len(p) == 2)
-                    if m.distance < 0.8 * m2.distance]
+            good = ratio_matches(v0["qdesc"], v1["qdesc"])[0]
             if good:
-                x0 = np.c_[np.float64([v0["qpts"][m.queryIdx] for m in good]), np.ones(len(good))] @ inv(Ks[0]).T
-                x1 = np.c_[np.float64([v1["qpts"][m.trainIdx] for m in good]), np.ones(len(good))] @ inv(Ks[1]).T
+                x0 = np.c_[np.float64([v0["qpts"][q] for q, _ in good]), np.ones(len(good))] @ inv(Ks[0]).T
+                x1 = np.c_[np.float64([v1["qpts"][t] for _, t in good]), np.ones(len(good))] @ inv(Ks[1]).T
                 l0, l1 = x1 @ E01.T, x0 @ E01   # epipolar lines in image 0 and image 1
                 r = np.einsum("ij,ij->i", x0, l0)
                 sampson = r ** 2 / (l0[:, 0] ** 2 + l0[:, 1] ** 2 + l1[:, 0] ** 2 + l1[:, 1] ** 2)
@@ -309,7 +422,7 @@ except FileNotFoundError:
                     Xh = cv2.triangulatePoints(np.eye(3, 4), inv(T01)[:3], x0[:, :2].T, x1[:, :2].T)
                     z = Xh[2] / Xh[3]
                     keep &= (z > 0.3) & (z < a.stereo_zmax)
-                st_pairs = [(m.queryIdx, m.trainIdx) for m, ok in zip(good, keep) if ok]
+                st_pairs = [(q, t) for (q, t), ok in zip(good, keep) if ok]
                 n_stereo += len(st_pairs)
                 if a.causal:
                     edges[j].append((j, -1, st_pairs))
@@ -318,6 +431,9 @@ except FileNotFoundError:
     pool.close()
     tracks = edges if a.causal else components()
     print(f"stereo: {n_stereo} cam0-cam1 matches", flush=True)
+    if a.cross and a.causal:
+        print(f"cross-camera: {sum(c >= 2 for e in edges for _, c, _ in e)} keyframe pairs, "
+              f"{sum(len(p) for e in edges for _, c, p in e if c >= 2)} matches", flush=True)
     pickle.dump((tracks, n_pairs), open(cache, "wb"))
 if a.causal:   # tracks are rebuilt per window from these
     edges, tracks = tracks, []
@@ -332,7 +448,7 @@ def replay(upto):
             if c < 0 and a.toe_online and cur_toe is None:   # stereo waits for the toe-in measurement
                 continue
             for fi, fj in pairs:
-                p, q = ((j, 0, fi), (j, 1, fj)) if c < 0 else ((i, c, fi), (j, c, fj))
+                p, q = edge_nodes(i, j, c, fi, fj)
                 union(p, q)
                 nodes_by_kf.setdefault(p[0], set()).add(p); nodes_by_kf.setdefault(q[0], set()).add(q)
     replayed = max(replayed, upto)
@@ -498,6 +614,8 @@ def triangulate(obs, T):
     return Xw if in_view(obs, T, Xw) else None
 
 
+LC_RATE = max(1, round(0.5 / np.median(np.diff(kt)))) if a.lc_time else 1   # keyframes per 2 Hz keyframe
+LC_STEP, LC_GAP = 2 * LC_RATE, a.lc_min_gap * LC_RATE   # --online_loops: candidate stride, minimum revisit gap (keyframes)
 lm_keep = {}   # --lm_keep: track root -> (anchor keyframe, landmark in its body frame)
 lm_at, lc_edges = {}, []   # --online_loops: (k, c, f) -> landmark in keyframe k's body frame; edges
 if a.lc_vlad:
@@ -682,8 +800,8 @@ def lc_noise():   # loop edge factor: 0.29 deg / 0.1 m, Cauchy --lc_kernel (0: n
 def close_loops(new):
     """new keyframes against the nearest older ones; any new edge: pose graph over keyframes 0..newest, all edges so far"""
     n_before = len(lc_edges)
-    for kb in new[::2]:
-        old = np.arange(0, kb - a.lc_min_gap, 2)
+    for kb in new[::LC_STEP]:
+        old = np.arange(0, kb - LC_GAP, LC_STEP)
         if not len(old):
             continue
         d = np.linalg.norm(np.array([est_T[k][:2, 3] for k in old]) - est_T[kb][:2, 3], axis=1)
@@ -773,13 +891,47 @@ gba_next, gba_busy, gba_pending, n_gba, gba_lc = a.gba, -np.inf, None, 0, 0   # 
                                                                               # thread's clock; loop edges it last saw
 
 
-def global_ba(top):
+def global_ba(top, full=False):
     """--gba: one LM solve over keyframes 0..top with the window's factor types: IMU (and odo) steps, the --gba_lm longest
-    tracks per keyframe, the loop edges so far. None if it fails."""
+    tracks per keyframe, the loop edges so far. full (--gba_full): every track, no odo steps, then drop passes at 10 and
+    3 px. None if it fails."""
     ks_g = list(range(top + 1)); kset_g = set(ks_g)
     TCW.clear()
-    trs, keep_g = window_tracks(ks_g, a.gba_lm)
+    trs, keep_g = window_tracks(ks_g, 10 ** 9 if full else a.gba_lm)
+    lm = {}   # landmark -> (observations, initial point)
+    for ti in keep_g:
+        obs = [o for o in trs[ti] if o[0] in kset_g]
+        Xw = triangulate(obs, est_T) if len(obs) >= a.min_obs else None
+        if Xw is not None:
+            lm[ti] = (obs, Xw)
+    st = {k: (est_T[k], est_v[k], est_b[k]) for k in ks_g}
+    for thr in (None, 10.0, 3.0) if full else (None,):
+        if thr is not None:   # final3's pass: observations further off than thr px leave, then solve again from the result
+            n_obs = sum(len(o) for o, _ in lm.values())
+            for ti in list(lm):
+                Xw = r.atPoint3(L(ti)); ok = []
+                for k, c, f in lm[ti][0]:
+                    try:
+                        uv = gtsam.PinholeCameraCal3_S2(r.atPose3(X(k)).compose(gBk.get((k, c), gB[c])), gK[c]).project(Xw)
+                        ok += [(k, c, f)] if np.linalg.norm(np.asarray(uv) - kfs[k]["v"][c]["qpts"][f]) <= thr else []
+                    except Exception:   # behind the camera
+                        pass
+                if len(ok) < 2:
+                    del lm[ti]
+                else:
+                    lm[ti] = (ok, np.asarray(Xw))
+            st = {k: (r.atPose3(X(k)).matrix(), r.atVector(V(k)), r.atConstantBias(B(k))) for k in ks_g}
+            print(f"  global BA: dropped {n_obs - sum(len(o) for o, _ in lm.values())} observations over {thr:g} px", flush=True)
+        r = global_solve(ks_g, lm, st, top, full)
+        if r is None:
+            return None
+    return {k: (r.atPose3(X(k)).matrix(), r.atVector(V(k)), r.atConstantBias(B(k))) for k in ks_g}
+
+
+def global_solve(ks_g, lm, st, top, full):
+    t_ = time.time()
     g, vals = gtsam.NonlinearFactorGraph(), gtsam.Values()
+    est_T, est_v, est_b = ({k: v[i] for k, v in st.items()} for i in range(3))   # this solve's start
     g.add(gtsam.PriorFactorPose3(X(0), gtsam.Pose3(est_T[0]), gtsam.noiseModel.Isotropic.Sigma(6, 1e-4)))
     g.add(gtsam.PriorFactorVector(V(0), est_v[0], gtsam.noiseModel.Isotropic.Sigma(3, 0.1)))
     g.add(gtsam.PriorFactorConstantBias(B(0), est_b[0], gtsam.noiseModel.Diagonal.Sigmas(np.r_[0.05 * np.ones(3), 0.005 * np.ones(3)])))
@@ -788,15 +940,11 @@ def global_ba(top):
         if k:
             pim = (imu_warm if kt[k] - kt[0] < a.warmup else imu).preintegrate(kt[k - 1], kt[k], est_b[k - 1])
             g.add(gtsam.CombinedImuFactor(X(k - 1), V(k - 1), X(k), V(k), B(k - 1), B(k), pim))
-            if a.odo_sigma:
+            if a.odo_sigma and not full:
                 g.add(gtsam.BetweenFactorPose3(X(k - 1), X(k), gtsam.Pose3(inv(odo[k - 1]) @ odo[k]),
                                                gtsam.noiseModel.Diagonal.Sigmas(np.r_[a.odo_sigma[0] * np.ones(3), a.odo_sigma[1] * np.ones(3)])))
     n_l = 0
-    for ti in keep_g:
-        obs = [o for o in trs[ti] if o[0] in kset_g]
-        Xw = triangulate(obs, est_T) if len(obs) >= a.min_obs else None
-        if Xw is None:
-            continue
+    for ti, (obs, Xw) in lm.items():
         for k, c, f in obs:
             g.add(gtsam.GenericProjectionFactorCal3_S2(gtsam.Point2(*kfs[k]["v"][c]["qpts"][f]), NOISE_PX, X(k), L(ti), gK[c], gBk.get((k, c), gB[c])))
         vals.insert(L(ti), gtsam.Point3(*Xw)); n_l += 1
@@ -810,9 +958,9 @@ def global_ba(top):
     except RuntimeError as e:
         print(f"  global BA to keyframe {top} failed: {e}", flush=True)
         return None
-    print(f"  global BA over {top + 1} keyframes, {n_l} landmarks, {len(lc_edges)} loop edges: error {g.error(vals):.4g} -> "
-          f"{g.error(r):.4g} in {opt.iterations()} of {a.gba_iters} iterations", flush=True)
-    return {k: (r.atPose3(X(k)).matrix(), r.atVector(V(k)), r.atConstantBias(B(k))) for k in ks_g}
+    print(f"  global BA over {top + 1} keyframes, {n_l} landmarks, {g.size()} factors, {len(lc_edges)} loop edges: error "
+          f"{g.error(vals):.4g} -> {g.error(r):.4g} in {opt.iterations()} of {a.gba_iters} iterations, {time.time() - t_:.0f} s", flush=True)
+    return r
 
 
 def gba_apply(res):
@@ -1097,6 +1245,7 @@ if a.gba:   # offline: the final output (.txt) gets one global BA over the whole
     res_g = global_ba(n - 1) if lc_edges else None
     if res_g is not None:
         gba_apply(res_g)
+res_full = global_ba(n - 1, full=True) if a.gba_full else None   # after the windows' states are final; they are not changed
 np.savez(a.out + ".states.npz", t=kt, T=np.array([est_T[k] for k in range(n)]), v=np.array([est_v[k] for k in range(n)]),
          b=np.array([np.r_[est_b[k].accelerometer(), est_b[k].gyroscope()] for k in range(n)]),   # last window's states, for --init
          lc_k=np.array([e[:2] for e in lc_edges], int).reshape(-1, 2), lc_T=np.array([e[2] for e in lc_edges]).reshape(-1, 4, 4))   # loop edges (diagnosis)
@@ -1118,7 +1267,7 @@ if a.loops_inplace and db["loops"]:   # windows start from pre-loop odometry, so
         E.update(C)
 odo_f = np.loadtxt(a.run + ".odo")
 kf_frames = np.array([k["i"] for k in kfs])
-outs = [("", est_T), (".first", first_T)]
+outs = [("", est_T), (".first", first_T)] + ([(".gbafull", {k: v[0] for k, v in res_full.items()})] if res_full else [])
 if a.loops and db["loops"]:   # revisits further apart than one window: a pose graph over the window trajectory
     from loop_closure import LoopCloser
     for name, E in list(outs):

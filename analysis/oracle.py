@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""oracle.py est.txt gt.tum out_prefix: GT-corrected copies of a trajectory (diagnosis only, GT walks): which error
+"""oracle.py est.txt gt.tum out_prefix [fraction ...]: GT-corrected copies of a trajectory (diagnosis only, GT walks): which error
 component costs the score. est in submission format (ns, world_from_imu, qx qy qz qw); gt TUM (s). Writes
 <out_prefix>_<variant>.txt in the same format, at est's own timestamps:
   gt         GT interpolated at est's times (ceiling: what the evaluator gives a perfect trajectory at our rate)
@@ -99,9 +99,9 @@ s_t = np.interp(te, knots, sc); y_t = np.interp(te, knots, yw)
 np.savez(f"{out}_knots.npz", knots=knots, scale=sc, yaw=yw)   # per-window scale and heading error (drift_dissect.py)
 
 
-def integrate(use_s, use_y):
-    d = np.diff(pe, axis=0) * (s_t[1:, None] if use_s else 1)
-    Rz = Rotation.from_euler("z", (y_t if use_y else np.zeros_like(y_t))[:, None])
+def integrate(use_s, use_y):   # fractions of the scale and heading corrections (1: full, 0: none)
+    d = np.diff(pe, axis=0) * s_t[1:, None] ** use_s
+    Rz = Rotation.from_euler("z", use_y * y_t[:, None])
     d = Rz[1:].apply(d)
     p = np.vstack([pe[:1], pe[0] + np.cumsum(d, 0)])
     return p, (Rz * Re if use_y else Re)
@@ -110,3 +110,5 @@ def integrate(use_s, use_y):
 print(f"oracle scale range {sc.min():.3f}-{sc.max():.3f}, heading drift range {np.degrees(np.ptp(yw)):.1f} deg")
 for name, a, b in (("scale", 1, 0), ("yaw", 0, 1), ("scaleyaw", 1, 1)):
     write(name, *integrate(a, b))
+for f in map(float, sys.argv[4:]):   # partial oracles: fraction f of both corrections (f*100 in the name)
+    write(f"both{f * 100:.0f}", *integrate(f, f)); write(f"scale{f * 100:.0f}", *integrate(f, 0)); write(f"yaw{f * 100:.0f}", *integrate(0, f))
