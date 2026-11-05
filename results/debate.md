@@ -460,3 +460,104 @@ Discriminator (agreed, GT-free change, CP check): 5_12 at 2 Hz with `--abrw 1e-6
 - 18:50 --lc_time: R_10 ATE .817 (4 Hz + E7 .823, 2 Hz .772): no recovery. **5_11 CP 69.02 → 63.12 (−5.9): fails no-loss line (2) badly.** With R_11 (−1.23), the extra 4 Hz loop edges were helping CP on those walks. Pending R_12, R_13.
 - 19:00 **Verdict (both): --lc_time rejected on the declared lines (fails (2) on 5_11 −5.9 and R_11 −1.23), whatever R_13 shows; re-solve config stays 4 Hz + E7.** R_13 goes in the log as the cost of 4 Hz's denser loops. R_10 split with --lc_time: early (0–470 s Sim3) 2 Hz .755 / 4 Hz + E7 .996 / + lc_time .985; late .613 / .437 / .433 → R_10's early loss is not loop density; E7's union on loop-free stretches remains the untested lead.
 - 19:10 Attribution proposal (4 Hz alone for the re-solve) checked against Side's declared dev no-harm line with existing numbers: 4 Hz alone vs 4 Hz + E7 on R_04–R_07: −2.1 / +47.4 / −5.9 / +2.7 % → mean +10.5% worse (> 3%) → **proposal dead before the new results; 4 Hz + E7 stays.** The running 4 Hz-alone runs on R_10–R_13/5_11 continue as diagnosis only (which half causes R_10/R_13).
+- 19:30 Moving platforms: Side's still_scan (Basalt speed alone) cannot separate cabin-locked rides from tag stops (9–30 still segments per walk; 5_11's real ride is not 'still' for Basalt). ADVIO rejected as D's validation (vertical 3–15 m elevator rides on an iPhone IMU vs D's horizontal 100+ m rides where tilt dominates; ±25% of ~10 m too loose). Agreed next step: the ~1 GB test IMU range (5_1–5_10) to run ride_detect + ride_rule GT-free on the real test walks — if D does not fire on 5_5/5_6/5_9 we stop; if it fires, the +D upload 24 h after the re-solve upload is the one-shot measurement. Hari's call.
+- 19:40 --lc_time R_12: CP 85.06 → 82.41 (−2.65), ATE .408 → .448 → also fails line (2). Confirms the rejection (already decided).
+
+## D on the 10 Moving test walks (18:00): GT-free switch rule on the real test IMU
+IMU fetched by HTTP range (fetch_test_imu.py; 1.4 GB fetched, 2.9 GB as text). ride_patch.py dry run on vio_test Basalt:
+- **5_7: 69–196 s, Basalt 2.9 m vs IMU 220.7 m → SWITCH** (a cabin-locked ride; we 32.1 vs RedComet 69.3).
+- 5_1: 56–239 s, Basalt 124.6 vs IMU 202.9 m → keep (ratio 0.61).
+- **The standing guard blocks the long candidates on the zero walks:** 5_5 663–750 s (87 s), 5_6 836–926 s (90 s), 5_9 313–419 s (106 s); also 5_2 98–156, 5_3 155–236, 5_4 97–144, 5_8 95–148 / 186–254, 5_10 43–162. All other segments are ~20 s tag stops (IMU chord 1–7 m = noise) and stay Basalt.
+- Main's proposal: drop the standing calibration and use raw + ZUPT with Basalt's velocity at both ends: a constant accel offset only adds a linear velocity error, which the end-velocity ramp removes exactly. Test on the GT walks first: 5_12's tram (skipped by the guard) vs its 258.4 m reference and 5_11 vs 161.7 m.
+- 18:20 **Guard-free D (raw + two-end ZUPT, ride_patch.py --no_guard)**: GT walks 5_11/5_12 keep Basalt, byte-identical. Test walks: **SWITCH 5_6 836–926 s (Basalt 2.7 vs IMU 286.3 m), 5_7 69–196 s (2.9 vs 220.7 m), 5_8 186–254 s (56.7 vs 108.7 m)**; keep 5_9 313–419 s (200.2 vs 321.7 m, ratio 0.62 — Basalt sees most of the ride), 5_1 (0.61), 5_10 (387.6 vs 364.2), 5_2, 5_3, 5_4. **5_5: no ride found** (its 87 s quiet segment has IMU 2.3 m: standing), so 5_5's zero is not a cabin ride D can fix. Open question: 5_8 switches at ratio 0.52 (not cabin-locked; Basalt sees motion) and is the one Moving walk where we already beat RedComet (74.5 vs 73.8).
+- 18:30 **D decision (both): keep the declared 0.6, guard-free; switches 5_6, 5_7, 5_8.** Side: 0.6 is the break-even of the GT-derived error budget (IMU chord +10% / +21% on 5_11 / 5_12, budget ±25%: Basalt/true = 1.25·r < 0.75 ⇔ r < 0.6); a locked-only 0.2 would need the IMU routinely >50% wrong, which no GT walk shows, and any new threshold would be informed by 5_8's score. Known risk to report: 5_8 is not cabin-locked and we beat RedComet there now; per-walk deltas after the +D upload show it; no retuning afterwards. 5_5's zero is not a ride (IMU 2.3 m over its 87 s quiet segment) — cause open.
+
+## Hari (18:45): no upload until the Moving score improves
+Measured so far on the Moving training walks: 4 Hz + E7 gives 5_11 +7.5, 5_12 flat (−0.4; open-loop scale after the tram, our final follows Basalt there). D is a test-only bet (switches 5_6, 5_7, 5_8). Started: toe-folded Basalt on 5_11 / 5_12 (GT-free toe from stereo_depth.py on a whole-walk pass, run_vio_toe.sh, then 4 Hz + E7 on it; official CP). Oct 30 context: the fold cut Basalt's scale error on R_11–R_13 (0.92–0.94 → 0.98–0.99) but our final on loop-rich walks did not gain (CP mean 78.1 → 76.6); 5_12's 14 loop-free minutes are where Basalt's scale should matter. Pass (declared): 5_12 CP up AND 5_11 CP not down by more than 1 vs 4 Hz + E7 (69.02 / 6.45).
+- 19:00 Scorer (lamaria-eval source): per-CP HORIZONTAL error after a robust Sim3 (pycolmap.estimate_sim3d_robust, max_error 5 m, ≥3 CPs with height or the evaluation fails) + pyceres refinement; piecewise score 20 (<5 cm) / 18 (20 cm) / 15 (50 cm) / 12 (1 m) / 8 (2 m) / 4 (5 m) / 0 (≥10 m); untriangulated = 0. **An exact 0.0 = every CP ≥ 10 m off horizontally after the best Sim3** (a non-uniform distortion: missing ride, scale drift, mid-walk heading break), not an alignment failure. Side's sig.py on the Moving test finals: no divergence/jump signature on 5_5/5_9; only hint: final-vs-Basalt Sim3 scale 1.081 / 1.105 (largest). 5_5/5_9 have no GT-free fix yet.
+- 19:15 4 Hz WITHOUT E7 (diagnosis): R_11 CP 99.66 (4 Hz + E7 96.40, 2 Hz 88.49), ATE .164 (.204); R_10 ATE .941 (4 Hz + E7 .823, 2 Hz .772). So E7 costs R_11 3.3 CP but helps R_10 and the dev walks (R_05 +47% without it); config stays 4 Hz + E7 (decided on the dev line). R_12/R_13/5_11 4 Hz-alone runs PAUSED (SIGSTOP) to give the Moving toe-fold test the cores; resume later.
+- 19:30 --lc_time final: R_13 ATE .852 → .389 (2 Hz .461), CP 89.73 → 91.01 — meets line (1) and fixes R_13; but CP sum over R_11/R_12/R_13/5_11 is −8.5 vs 4 Hz + E7 (−1.23 / −2.65 / +1.28 / −5.90). Verdict unchanged: rejected on the declared lines; the extra 4 Hz loop edges hurt R_13's ATE but help CP on the other three.
+- 20:10 Toe fold, Basalt alone: GT-free toe 5_11 +0.408°, 5_12 +0.113°; Sim3 scale 5_11 1.061 → 1.090 (worse), 5_12 0.916 → 0.938 (8.4% → 6.2% long); Basalt-alone CP 29.17 → 28.43, 2.55 → 1.92. Much weaker than on R_11–R_13 (Oct 30). 4 Hz + E7 on the folded bases running (declared pass: 5_12 up AND 5_11 not down > 1 vs 69.02 / 6.45).
+
+### Toe-fold (stereo toe folded into Basalt, then 4 Hz + E7) — 2026-11-04 21:00, REJECTED
+Declared pass: 5_12 CP up AND 5_11 not down by more than 1 vs 69.02 / 6.45. Result: 5_11 67.37 (-1.65), 5_12 6.42 (-0.02). Fails both.
+(lamaria-eval image had been pruned from OrbStack; rebuilt from eval/Dockerfile, reproduces 69.0209 and 63.1196 exactly.)
+
+### GPU 5-point RANSAC (lamaria_runs/gpu/fivept.py) — R_04, 1280 pairs, vs OpenCV RANSAC
+OpenCV vs itself with permuted points (true noise floor): 32 flips, Jaccard 0.650. cv2.setRNGSeed does not affect findEssentialMat.
+H=1024: 36 flips, 0.654, +3% inliers, 0.9x speed. H=256: 56 flips, 670/718 accepted, 4.2x. Adaptive 256..1024: 33 flips, 0.650, 1.3x.
+Accuracy matches OpenCV at 1024/adaptive; speed is bound by the numpy minimal solver (54 ms per 1024 hypotheses), GPU scoring 2.8 ms.
+GPU minimal solver (fivept_t.py, tensorised; same output as fivept.py, 99.9% true-E recovery in f64): per 1024 hypotheses
+CPU f64 ~50 ms (eig 12-30, poly 8, svd 5); MPS f32 70 ms (svd 64, solve 22) and only 92.8% true-E recovery. Tiny batched 10x10 / 5x9
+problems are slower on the Mac GPU and f32 is not precise enough: the solver stays on the CPU, GPU only scores. RANSAC ceiling ~1.3-2x.
+Matching is cached per walk (edges .pkl), so experiments on BA flags pay only the windows: per 4 Hz window ~29 s = solve 13-15,
+triangulate 6.4 (Python per-landmark loop), build 2.5, tracks 2.3.
+Vectorised window triangulation (window_ba.triangulate_many; WBA_TRI_LOOP=1 = the per-landmark original): R_04 2 Hz --consistent,
+triangulate 42.9 -> 9.3 s, run 178.5 -> 146.7 s (-18%); final .txt byte-identical. (.causal differs by design: it uses measured wall time.)
+
+### GPU window BA prototype (lamaria_runs/gpu/gpuba.py, bchol.py; window_ba hooks WBA_GPUBA=<window>|all) — 2026-11-04
+LM like GTSAM's defaults; projection factors + Schur on the GPU (torch MPS, float32), IMU/odometry/priors linearised by GTSAM.
+- Exactness (CPU float64, R_04 2 Hz window 30): start and final error equal GTSAM's (843793 -> 46348.6), keyframes 0.00 cm apart;
+  Jacobians vs GTSAM's linearize 1.1e-8.
+- float32: scaled reduced system has cond 3e9 (min eig 9e-10): needs a scaled-diagonal damping floor MU (1e-6). Schur by
+  H_ll^-1 subtraction went indefinite in some windows (8 failed, 41 floor raises over R_04); the projection identity
+  (orthonormal Q of [J_l; sqrt(lam) I], S = sum Jx^T Jx - W^T W) has 0 failures / 0 raises, same results as true sqrt-BA.
+- MPS cholesky is fast (0.04 s at n 7215) but cholesky_solve takes 1.4 s: block solves with GPU-inverted diagonal blocks instead.
+- R_04 2 Hz, full walk: solve 83.7 s (gtsam_tbb) / 104.5 s (fvio GTSAM) -> 60.6 s GPU; run 146.7 -> 110.7 s.
+  ATE: gtsam_tbb 0.222, fvio GTSAM 0.543, GPU 0.278 (MU 1e-6) / 0.179 (MU 1e-5): numerically-equivalent solvers spread
+  0.18-0.54 on R_04, i.e. single-walk ATE differences of this size are numerical noise, not method.
+- R_04 4 Hz + E7, full walk (961-kf windows): ATE gtsam_tbb 0.190 vs GPU 0.304; 0 failed windows, 0 floor raises.
+  Window 30 alone, same machine state: GTSAM (fvio) 18.3 s vs GPU 13.3 s (schur 6.5 = pair scatter 3.1 + dense assembly/transfer
+  3.2; solve 5.1), final error 153784 vs 153780, keyframes up to 22.6 cm apart. GPU is 1.4x on a full window; not yet gated.
+- 7-walk gate (R_01-R_07, 4 Hz + E7), GPU (MU 1e-6) vs gtsam_tbb: FAIL, mean relative ATE +80.4%
+  (R_01 +23%, R_02 .057 -> .340, R_03 -6%, R_04 +61%, R_05 -8%, R_06 +62%, R_07 .526 -> .181). Solve 3343 -> 1540 s (2.2x).
+  Root cause (R_02): fvio GTSAM .065 and gpuba CPU float64 without floor .065 (exact), gpuba CPU float64 WITH MU 1e-6 .337 =
+  GPU .340: the damping floor float32 needs holds weakly observable directions (scale: 30 s scale std .35% -> 1.45%) and the
+  error accumulates over windows (GPU vs GTSAM position gap grows smoothly 0.05 m at 15-30 s to 5.5 m at 150 s).
+  So on the Mac GPU (no float64) this BA is fast but not accurate; float64 on the CPU is exact but slower than GTSAM.
+- Mixed precision (gpuba.solve_window_mix): exact float64 step by PCG on the CPU (matrix-free Schur operator, 8 threads), the
+  GPU float32 floored factor only as preconditioner. R_04 2 Hz window 30: error 46348.6 = GTSAM, keyframes 0.00 cm apart;
+  CG iterations per LM step 40-50 (MU 1e-6), 20 (1e-7), 13 (1e-8); 2.99 s vs GTSAM 5.4 s.
+  R_02 4 Hz full walk: ATE .065 = fvio GTSAM .065 (float32-only GPU was .340); solve 55 s vs fvio GTSAM 132 s (2.4x).
+- 7-walk gate, mixed precision (MU 1e-8, CG tol 1e-8) vs GTSAM in the SAME env (fvio): ATE identical on all 7 walks to 3
+  decimals (mean relative +0.0%, 0 failed windows) -> PASS as an exact GTSAM replacement. Solve sum 1426 s vs fvio GTSAM 2360 s
+  (both streams ran concurrently) = 1.65x; per walk 1.4-3.1x.
+  vs gtsam_tbb (production): +59% FAIL, but that is the env: fvio's GTSAM alone is equally worse (R_04 .190 -> .542, R_05 .154
+  -> .265, R_06 .438 -> 1.049). To use the GPU solver in production it must run on gtsam_tbb's GTSAM (needs torch for py3.12).
+- 2026-11-05 08:30 GPU solver in the production gtsam_tbb env (torch 2.14.1 installed there), R_04 4 Hz + E7, CPU GTSAM then GPU, one process at a time (machine load ~6.9 from the arch session's X13 runs): solve 310 -> 223 s (1.39x), whole windows 504 -> 437 s (1.15x), wall 505 -> 438 s; ATE 0.190 / 0.190 (identical), 0 failed windows. The 3.5-4x seen mid-gate was against CPU runs made 7 at once; real per-run gain is ~1.4x on the solve, ~1.15x end to end.
+- 2026-11-05 21:00 GPU front end (branch fast/gpu-frontend, fastslam/gpu_klt.py): Shi-Tomasi + pyramidal inverse-compositional
+  LK with forward-backward check on MPS, both cameras, every frame; self-test 0.047 px median on a synthetic warp. R_01, 600
+  frames: GPU 29.0 ms/frame (35 FPS), 164 obs/frame/cam, mean track 15.7 frames; OpenCV CPU KLT (maslam/klt_tracks.py) 7.1 ms/frame
+  (140 FPS), 195 obs/frame/cam, mean 12.4. Per-frame tracking was never the bottleneck: CPU KLT already runs 7x real time. Our cost
+  is the back end (SIFT matching up to 128 s back with RANSAC per pair, and 240 s windows re-solved every 8 s). Reference ATE on
+  R_01: Basalt alone .149, earlier frame-by-frame KLT + iSAM2 (maslam/vio_isam.py) .33-.49, our window BA .013.
+- 2026-11-05 21:40 GPU matching for the current pipeline (`--verify gpu`, fastslam/gpu_match.py): same SIFT, 4 Hz keyframes,
+  18 offsets and ratio test; OpenCV's 5-point RANSAC (92% of matching time) replaced by a batched 2-point translation RANSAC
+  with the keyframes' VIO rotation, then 5-DoF Gauss-Newton on Sampson residuals (4 -> 1.5 px), inliers at 1 px. Self-test
+  (30% inliers, 0.5 deg prior error): recall .951 / precision .895 vs OpenCV .873 / .899. R_04, 2,160 pairs: 3.2 vs 60.9
+  ms/pair single-thread (19x); inlier Jaccard vs OpenCV .753 (OpenCV vs itself shuffled .735); 278 pair flips (OpenCV
+  floor 76), lost pairs median 17 inliers. R_01 end to end, each run alone, 4 Hz + E7: CPU (17 jobs) matching 123 s, windows
+  227 s (solve 107, loops 59), total 354 s, ATE .013; GPU matching + GPU solver: matching 77 s (10,061 vs 12,243 pairs),
+  windows 302 s (solve 111, loops 90; machine load ~10 from the arch session), total 385 s, ATE .015. The walk is 145 s:
+  both ~2.5x slower than real time; the windows (re-solve + loop checks) are now the cost. Caught: APFS is case-insensitive,
+  so a cache suffix "g" loaded the old guided "G" cache (a first R_01 "GPU" run was invalid; suffix is now "gpu").
+- 2026-11-05 22:00 Local windows (`--local 32 --full_every 4`, ORB-SLAM local mapping): only the newest 32 s of keyframes are
+  variables; older keyframes in the 240 s span keep their estimate and their views of shared landmarks enter as fixed-camera
+  TriangulationFactors; every 4th window is the full re-solve. Off = identical code path. Cached 4 Hz + E7 matches, each run
+  alone: R_01 (145 s walk) windows 227 -> 142 s (solve 107 -> 42; loops 58 now the largest), run 146 s; R_04 (262.6 s walk)
+  windows 504 -> 213 s (solve 310 -> 112), run 217 s. Dev ATE base -> local: R_01 .013/.016, R_02 .057/.049, R_03 .018/.019,
+  R_04 .190/.195, R_05 .154/.193, R_06 .438/.321, R_07 .526/.482; mean relative +1.1% -> declared gate (<= +3%) PASS.
+  CP walks (R_11-R_13, 5_11/5_12) not run yet.
+- 2026-11-05 22:30 GPU solver for local windows (gpuba.solve_window_mix fixed=): fixed keyframes' observations enter as
+  landmark-only residuals (zero pose Jacobian), as GTSAM's TriangulationFactor. Check on every R_01 window (WBA_GPUBA_CMP):
+  same final error as GTSAM's LM, 0.00 cm max keyframe difference, local and full. R_04 end to end, 4 Hz + E7 + --local 32
+  --full_every 4, one run at a time (arch session's 5_11/5_12 solves running, load ~7): CPU matching 220 s (17 workers) +
+  windows 210 s (solve 109) = 435 s, ATE .195; GPU (--verify gpu + mixed solver) matching 110 s (18,758 vs 21,731 pairs) +
+  windows 193 s (solve 87) = 308 s, ATE .192. Walk 262.6 s: 1.17x real time end to end (morning: ~730 s, 2.8x); matching
+  could overlap the windows in a live system. gpu_match: singular 5x5 GN step (pair with no inliers left) now kept, not fatal.
+- 2026-11-05 22:45 Loop checks on the GPU (--verify gpu also routes close_loops through gpu_match.verify_loops: the same mutual
+  ratio test, 2-point + Gauss-Newton essential check with the estimates' rotation as prior, starting gate 12 px, 10 deg
+  rotation agreement kept). Profile first (R_01): the CPU loop stage was ~60 s, almost all OpenCV RANSAC (k-NN 4.3 s, PnP 0.8,
+  pose graph 0.2). GPU vs CPU loop checks, same GPU matches, local windows, GPU solver: R_01 loops 61.2 -> 7.3 s, loop edges
+  1,076 vs 1,063, ATE .018 vs .019; R_04 loops 12 -> 1 s, edges 12 vs 14, ATE .190 vs .192. GPU utilisation (ioreg, whole
+  device, ~33% from other processes at rest): matching 90%, windows 43%.

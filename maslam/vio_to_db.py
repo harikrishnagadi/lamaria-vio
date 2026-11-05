@@ -14,7 +14,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("tum")
 ap.add_argument("seq")
 ap.add_argument("--out", required=True)
-ap.add_argument("--kf_every", type=int, default=10, help="a keyframe every this many frames (10: 2 Hz on Aria's 20 Hz)")
+ap.add_argument("--kf_every", type=float, default=10, help="a keyframe every this many frames (10: 2 Hz on Aria's 20 Hz; 2.5: 8 Hz, strides 3/2)")
 ap.add_argument("--data_root", default=str(Path.home() / "paper/lamaria_data/training"))
 a = ap.parse_args()
 v = np.loadtxt(a.tum)
@@ -30,7 +30,7 @@ with open(a.out, "w") as fo:
 Path(a.out + ".odo").write_text(Path(a.out).read_text())
 kfs = []
 for j, i in enumerate(idx):
-    if i % a.kf_every == 0:
+    if i // a.kf_every != (i - 1) // a.kf_every:   # = i % k == 0 for integer k
         T = np.eye(4); T[:3, :3] = R[j].as_matrix(); T[:3, 3] = P[j]
         kfs.append(dict(i=int(i), t=float(ts[i]), T=T, v={}))
 pickle.dump(dict(kfs=kfs, Ks=None, T_bcs=None, loops=[], stats={}), open(a.out + ".loopdb.pkl", "wb"))

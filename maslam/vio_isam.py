@@ -7,6 +7,7 @@ start. No init trajectory, no batch windows, no basins.
 """
 import argparse
 import os
+import sys
 import time
 
 import gtsam
@@ -53,6 +54,7 @@ ap.add_argument("--gate_px", type=float, default=8.0, help="drop an active landm
 ap.add_argument("--relin_skip", type=int, default=10, help="ISAM2 relinearizeSkip")
 ap.add_argument("--gyro_rw", type=float, default=None, help="gyro bias random walk (default imu.DEFAULT_NOISE 1.9e-5; visloc-rs uses 1e-6..1e-7 on Aria)")
 ap.add_argument("--t0", type=float, default=0.0, help="crop: start s after the first frame (debug repro)")
+ap.add_argument("--frontend", choices=["cpu", "gpu"], default="cpu", help="gpu: fastslam/gpu_klt.py (MPS KLT) in place of klt_tracks")
 ap.add_argument("--t1", type=float, default=0.0, help="crop: end s after the first frame; 0 = to the end")
 a = ap.parse_args()
 assert not (a.loop and a.kf_dt > 0), "--loop indexes frames; keyframe mode remaps them"
@@ -93,6 +95,9 @@ for cam in cams:
 # ---- tracks: cam0 backbone only (cam1 enters via per-frame stereo matching) ----
 t0 = time.time()
 MERGED = set()
+if a.frontend == "gpu":
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../fastslam"))
+    from gpu_klt import track_sequence
 tracks = track_sequence(paths, min_len=a.min_track, reacq=a.reacq, merged_out=MERGED)   # BOTH cams as independent streams
 # (cross-cam stereo measured at 0.1 matches/frame — 75.3 deg between optical axes;
 #  the rig is NOT a usable appearance-stereo pair. Keep dual-mono coverage instead.)

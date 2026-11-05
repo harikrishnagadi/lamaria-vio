@@ -12,6 +12,7 @@ import argparse
 import multiprocessing as mp
 import os
 import pickle
+import sys
 import time
 
 for _v in ("OPENBLAS_NUM_THREADS", "OPENCV_FOR_THREADS_NUM"):   # one thread per pool worker (--jobs of them): a thread per
@@ -36,6 +37,10 @@ ap.add_argument("--span", type=float, default=240.0)
 ap.add_argument("--every", type=float, default=30.0)
 ap.add_argument("--offsets", type=int, nargs="+", default=[1, 2, 4, 8, 16, 32, 64, 128, 256], help="keyframe gaps matched")
 ap.add_argument("--iters", type=int, default=15)
+ap.add_argument("--local", type=float, default=0, help="local windows (ORB-SLAM local mapping): only keyframes of the newest this many s "
+                "are variables; older ones in the span stay at their estimate, and their observations of the same landmarks "
+                "enter as fixed-camera factors; every --full_every-th window is a full re-solve of the span (0 = all full)")
+ap.add_argument("--full_every", type=int, default=4, help="--local: one full window per this many")
 ap.add_argument("--lm_rtol", type=float, default=1e-5, help="stop LM once the error drops by less than this fraction per "
                 "iteration (GTSAM's default 1e-5); a window warm-started from the last one converges sooner with a looser one")
 ap.add_argument("--lm_keep", action="store_true", help="--causal: carry each solved landmark into the next window (in its "
@@ -76,9 +81,10 @@ ap.add_argument("--guided", action="store_true", help="match each keyframe pair 
 ap.add_argument("--consistent", action="store_true", help="track building refuses a match that would put two observations of "
                 "one image (keyframe, camera) into one track, instead of dropping the whole conflicting track later (~38%% of "
                 "observations on R_04/R_07 sat in conflicting tracks); matches join in keyframe order, short offsets first")
-ap.add_argument("--verify", choices=["ransac", "prosac"], default="ransac", help="essential-matrix check of each keyframe pair: "
+ap.add_argument("--verify", choices=["ransac", "prosac", "gpu"], default="ransac", help="essential-matrix check of each keyframe pair: "
                 "OpenCV RANSAC, or USAC PROSAC on the ratio-sorted matches (~9x faster; R_04 inlier sets differ from RANSAC's "
-                "as much as RANSAC capped at 200 iterations does)")
+                "as much as RANSAC capped at 200 iterations does), or gpu: fastslam/gpu_match.py, batched on MPS with the "
+                "rotation from the keyframes' VIO poses (R_04: 19x faster, inlier sets within OpenCV's own run-to-run spread)")
 ap.add_argument("--min_obs", type=int, default=3, help="shortest track kept (views)")
 ap.add_argument("--max_lm", type=int, default=150, help="new landmarks per keyframe (subsampled tracks)")
 ap.add_argument("--stereo", type=float, default=0, help="also match cam0 with cam1 in each keyframe, kept within this many px "
@@ -158,6 +164,10 @@ a = ap.parse_args()
 if a.no_odo:
     a.odo_sigma = None
 assert not (a.marg_prior or a.gba) or a.causal, "--marg_prior and --gba are online (--causal) options"
+assert not a.local or not (a.ext_segments or a.focal_online or a.odo_scale or a.marg_prior), "--local: plain windows only"
+if a.verify == "gpu":   # fastslam/gpu_match.py: keyframe matching and loop checks on the GPU
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../fastslam")); import gpu_match, torch
+    _gen = torch.Generator().manual_seed(0)
 
 db = pickle.load(open(a.run + ".loopdb.pkl", "rb"))
 kfs = db["kfs"]
@@ -254,8 +264,8 @@ def components():
 
 cache = a.run + (f".sift{a.sift}c{a.contrast}m{a.min_obs}" if a.sift else "") + f".tracks{'_'.join(map(str, a.offsets))}" \
     + (f"s{a.stereo:g}" if a.stereo else "") + (f"t{a.toe:g}" if a.toe and a.stereo else "") + (f"z{a.stereo_zmax:g}" if a.stereo_zmax and a.stereo else "") \
-    + (f"g{a.stereo_guided:g}" if a.stereo_guided and a.stereo else "") + ("p" if a.verify == "prosac" else "") + ("x" if a.cross else "") + ("G" if a.guided else "") \
-    + (".edges" if a.causal else "") + ".r.pkl"   # depends only on the run, features, offsets and stereo; .r: with each set's root
+    + (f"g{a.stereo_guided:g}" if a.stereo_guided and a.stereo else "") + ("p" if a.verify == "prosac" else "gpu" if a.verify == "gpu" else "") + ("x" if a.cross else "") + ("G" if a.guided else "") \
+    + (".edges" if a.causal else "") + ".r.pkl"   # (APFS is case-insensitive: suffixes must differ beyond case) depends only on the run, features, offsets and stereo; .r: with each set's root
 T01 = inv(Tbc[0]) @ Tbc[1]   # cam1 -> cam0: X0 = R X1 + t
 E01 = np.cross(np.eye(3), T01[:3, 3]) @ T01[:3, :3]   # [t]x R: x0^T E x1 = 0 in normalised coordinates
 
@@ -391,9 +401,18 @@ except FileNotFoundError:
                     continue
                 out.append((i, 2 + ci, [(t, q) for (q, t), ok in zip(good, inl.ravel()) if ok]))
         return out
-    pool = mp.get_context("fork").Pool(a.jobs)
+    if a.verify == "gpu":
+        assert not (a.guided or a.cross), "--verify gpu: plain same-camera pairs only"
+        def _gpu_res():
+            for j0 in range(0, n, 8):   # 8 keyframes x 18 offsets x 2 cams per batch of pairs
+                r = gpu_match.match_keyframes(kfs, range(j0, min(j0 + 8, n)), a.offsets, Ks, Tbc, _gen)
+                yield from (r[j] for j in range(j0, min(j0 + 8, n)))
+        res_iter = _gpu_res()
+    else:
+        pool = mp.get_context("fork").Pool(a.jobs)
+        res_iter = pool.imap(match_kf, range(n), chunksize=4)
     edges = []   # --causal: [(i, c, pairs)] per keyframe j, stereo as (j, -1, pairs); unions replayed per window
-    for j, res in enumerate(pool.imap(match_kf, range(n), chunksize=4)):   # unions in the serial order; components do not depend on it
+    for j, res in enumerate(res_iter):   # unions in the serial order; components do not depend on it
         edges.append([])
         for i, c, pairs in res:
             if a.causal:
@@ -428,7 +447,7 @@ except FileNotFoundError:
                     edges[j].append((j, -1, st_pairs))
                 for f0, f1 in st_pairs if not a.causal else ():
                     union((j, 0, f0), (j, 1, f1))
-    pool.close()
+    None if a.verify == "gpu" else pool.close()
     tracks = edges if a.causal else components()
     print(f"stereo: {n_stereo} cam0-cam1 matches", flush=True)
     if a.cross and a.causal:
@@ -612,6 +631,36 @@ def triangulate(obs, T):
         return None
     Xw = Xh[:3] / Xh[3]
     return Xw if in_view(obs, T, Xw) else None
+
+
+def triangulate_many(obs_list, T):
+    """[triangulate(obs, T) for obs in obs_list], vectorised: the same rows and the same per-landmark SVD (batched by track length)"""
+    m = np.array([len(o) for o in obs_list]); flat = [o for obs in obs_list for o in obs]
+    if not flat:
+        return []
+    kc = {}
+    for i, (k, c, _) in enumerate(flat):
+        kc.setdefault((k, c), []).append(i)
+    P, Tc, uv, cc = np.empty((len(flat), 3, 4)), np.empty((len(flat), 3, 4)), np.empty((len(flat), 2)), np.empty(len(flat), int)
+    for (k, c), ii in kc.items():
+        Tcw = tcw(T, k, c); P[ii], Tc[ii], cc[ii] = Ks[c] @ Tcw[:3], Tcw[:3], c
+        uv[ii] = kfs[k]["v"][c]["qpts"][[flat[i][2] for i in ii]]
+    A = np.stack([uv[:, :1] * P[:, 2] - P[:, 0], uv[:, 1:] * P[:, 2] - P[:, 1]], 1)   # (n_obs, 2, 4), rows as triangulate()
+    start = np.r_[0, np.cumsum(m)]; Xh = np.empty((len(m), 4))
+    for L_ in np.unique(m):
+        sel = np.nonzero(m == L_)[0]
+        rows = A[start[sel][:, None] + np.arange(L_)].reshape(len(sel), 2 * L_, 4)
+        Xh[sel] = np.linalg.svd(rows)[2][:, -1]
+    ok = np.abs(Xh[:, 3]) >= 1e-9
+    Xw = Xh[:, :3] / np.where(ok, Xh[:, 3], 1)[:, None]
+    lm = np.repeat(np.arange(len(m)), m)
+    pc = np.einsum("nab,nb->na", Tc[:, :, :3], Xw[lm]) + Tc[:, :, 3]
+    KK = np.stack([Ks[0], Ks[1]])[cc]
+    pr = np.einsum("nab,nb->na", KK, pc)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        good = (pc[:, 2] >= 0.3) & (pc[:, 2] <= 150) & (np.linalg.norm(pr[:, :2] / pc[:, 2:] - uv, axis=1) <= a.tri_px)   # in_view()
+    ok &= np.logical_and.reduceat(good, start[:-1])
+    return [Xw[i] if ok[i] else None for i in range(len(m))]
 
 
 LC_RATE = max(1, round(0.5 / np.median(np.diff(kt)))) if a.lc_time else 1   # keyframes per 2 Hz keyframe
@@ -799,7 +848,7 @@ def lc_noise():   # loop edge factor: 0.29 deg / 0.1 m, Cauchy --lc_kernel (0: n
 
 def close_loops(new):
     """new keyframes against the nearest older ones; any new edge: pose graph over keyframes 0..newest, all edges so far"""
-    n_before = len(lc_edges)
+    n_before, quads = len(lc_edges), []
     for kb in new[::LC_STEP]:
         old = np.arange(0, kb - LC_GAP, LC_STEP)
         if not len(old):
@@ -815,11 +864,20 @@ def close_loops(new):
                 for cb in (0, 1):
                     if (est_T[ka] @ Tbl[ca])[:3, 2] @ (est_T[kb] @ Tbl[cb])[:3, 2] < np.cos(np.radians(60)):
                         continue
+                    if a.verify == "gpu":   # batched below, in this order
+                        quads.append((ka, ca, kb, cb)); continue
                     m = lc_verify(ka, ca, kb, cb)
                     if m is None:
                         continue
                     for e in (lc_edge(ka, ca, m[:, 0], kb, cb, m[:, 1]), lc_edge(kb, cb, m[:, 1], ka, ca, m[:, 0])):
                         lc_edges.extend([e] if e is not None else [])
+    if quads:   # --verify gpu: every candidate pair of this call through gpu_match.verify_loops at once
+        ms = gpu_match.verify_loops([(kfs[ka]["v"][ca], kfs[kb]["v"][cb], Ks[ca], Ks[cb],
+                                      (est_T[kb] @ Tbl[cb])[:3, :3].T @ (est_T[ka] @ Tbl[ca])[:3, :3]) for ka, ca, kb, cb in quads], _gen)
+        for (ka, ca, kb, cb), m in zip(quads, ms):
+            if m is not None:
+                for e in (lc_edge(ka, ca, m[:, 0], kb, cb, m[:, 1]), lc_edge(kb, cb, m[:, 1], ka, ca, m[:, 0])):
+                    lc_edges.extend([e] if e is not None else [])
     if len(lc_edges) == n_before:
         return 0
     top = max(new)
@@ -1019,6 +1077,9 @@ while True:
     if not ks:   # a solver this far behind has no keyframes left in reach: the walk ends on Basalt's carried poses
         break
     kset = set(ks)
+    local_now = a.local > 0 and n_win % a.full_every != 0 and kt[ks[-1]] - kt[ks[0]] > a.local
+    ks_var = [k for k in ks if kt[k] >= w_end - a.local] if local_now else ks
+    var_set = set(ks_var)
     t_win = time.time(); TM = {}; IT = 0   # WBA_TIMES: per-window stage times (diagnosis), LM iterations
     TCW.clear()
     if a.marg_prior and prev_win is not None and ks[0] > prev_win[2][0] and (cur_prior is None or cur_prior[0] != ks[0]):
@@ -1029,16 +1090,21 @@ while True:
         tracks, keep = window_tracks(ks)
     TM["tracks"] = time.time() - t_win
     lm_obs, lm_X = {}, {}   # landmark -> observations used, initial point
+    cand = []   # (track, observations, carried point or None to triangulate), in track order so lm_obs keeps its order
     for ti in keep:
         obs = [o for o in tracks[ti] if o[0] in kset and (not a.band or o[0] - tracks[ti][0][0] <= a.band)]
-        if len(obs) < (2 if a.stereo_keep and is_st(obs) else a.min_obs):
+        if len(obs) < (2 if a.stereo_keep and is_st(obs) else a.min_obs) or not any(o[0] in var_set for o in obs):
             continue
         kept = lm_keep.get(find(tracks[ti][0])) if a.lm_keep else None
         Xw = None
         if kept is not None:
             Xw = (est_T[kept[0]] @ np.r_[kept[1], 1])[:3]
             Xw = Xw if in_view(obs, est_T, Xw) else None
-        Xw = triangulate(obs, est_T) if Xw is None else Xw
+        cand.append((ti, obs, Xw))
+    tri = iter(triangulate_many([obs for _, obs, Xw in cand if Xw is None], est_T) if not os.environ.get("WBA_TRI_LOOP") else
+               [triangulate(obs, est_T) for _, obs, Xw in cand if Xw is None])   # WBA_TRI_LOOP: the per-landmark original (check)
+    for ti, obs, Xw in cand:
+        Xw = next(tri) if Xw is None else Xw
         if Xw is not None:
             lm_obs[ti], lm_X[ti] = obs, Xw
     r = None
@@ -1064,7 +1130,7 @@ while True:
             print(f"  dropped {n_drop} observations over {thr} px; {len(lm_obs)} landmarks left", flush=True)
         TM["triangulate"] = time.time() - t_win - sum(TM.values())
         g, vals = gtsam.NonlinearFactorGraph(), gtsam.Values()
-        k0 = ks[0]
+        k0 = ks_var[0]
         if cur_prior is not None and cur_prior[0] == k0:   # --marg_prior: the dropped past's marginal, at the current estimate
             Rc = est_T[k0][:3, :3] @ cur_prior[4].T   # velocity covariance is in the world frame: turn it with any move since
             g.add(gtsam.PriorFactorPose3(X(k0), gtsam.Pose3(est_T[k0]), gtsam.noiseModel.Gaussian.Covariance(cur_prior[1])))
@@ -1086,7 +1152,7 @@ while True:
                 if j > pcs[0]:
                     g.add(scale_rw_factor(gtsam.symbol("s", j - 1), gtsam.symbol("s", j), a.odo_scale))
             g.add(gtsam.PriorFactorVector(gtsam.symbol("s", pcs[0]), np.array([est_s[pcs[0]]]), gtsam.noiseModel.Isotropic.Sigma(1, 0.1)))
-        for k in ks:
+        for k in ks_var:
             vals.insert(X(k), gtsam.Pose3(est_T[k])); vals.insert(V(k), est_v[k]); vals.insert(B(k), est_b[k])
             if a.bg_oracle:
                 g.add(gtsam.PriorFactorConstantBias(B(k), gtsam.imuBias.ConstantBias(est_b[k].accelerometer(), np.array([np.interp(kt[k], _bo[:, 0], _bo[:, i]) for i in (1, 2, 3)])),
@@ -1126,6 +1192,10 @@ while True:
                     if (inv(est_T[k] @ gBk.get((k, c), gB[c]).matrix()) @ np.r_[lm_X[ti], 1])[2] > 0.05:
                         g.add(gtsam.GeneralSFMFactor2Cal3f(z, NOISE_PX, CW(k, c), L(ti), FK(c)))
                     continue
+                if k not in var_set:   # --local: a fixed keyframe's view constrains the landmark only
+                    g.add(gtsam.TriangulationFactorCal3_S2(gtsam.PinholeCameraCal3_S2(gtsam.Pose3(est_T[k]).compose(gBk.get((k, c), gB[c])), gK[c]),
+                                                           z, NOISE_PX, L(ti)))
+                    continue
                 g.add(gtsam.GenericProjectionFactorCal3_S2(z, NOISE_PX, Cs(k, c), L(ti), gK[c]) if EXT else
                       gtsam.GenericProjectionFactorCal3_S2(z, NOISE_PX, X(k), L(ti), gK[c], gBk.get((k, c), gB[c])))
             vals.insert(L(ti), gtsam.Point3(*lm_X[ti]))
@@ -1144,11 +1214,54 @@ while True:
                     f = g.at(fi); errs[type(f).__name__] = errs.get(type(f).__name__, 0) + f.error(vals)
                 print("  start error by factor:", {k_: f"{v_:.3g}" for k_, v_ in errs.items()}, flush=True)
             TM["build"] = time.time() - t_win - sum(TM.values())
-            e0, r = g.error(vals), opt.optimize()
+            if os.environ.get("WBA_GPUBA", "").isdigit() and n_win == int(os.environ["WBA_GPUBA"]):   # prototype check: GPU BA on this exact graph
+                import importlib.util as _iu
+                _sp = _iu.spec_from_file_location("gpuba", os.path.join(os.path.dirname(os.path.abspath(__file__)), "../fastslam/gpuba.py"))
+                _gb = _iu.module_from_spec(_sp); _sp.loader.exec_module(_gb)
+                _lk = list(lm_obs); _li = {t_: i for i, t_ in enumerate(_lk)}; _ki = {k: i for i, k in enumerate(ks)}
+                _ob = [(_ki[k], _li[ti], kfs[k]["v"][c]["qpts"][f], Ks[c], gBk.get((k, c), gB[c]).matrix()) for ti, obs in lm_obs.items() for k, c, f in obs]
+                _va = (np.array([o[0] for o in _ob]), np.array([o[1] for o in _ob]), np.array([o[2] for o in _ob], float),
+                       np.array([o[3] for o in _ob]), np.array([o[4] for o in _ob]), a.px)
+                _gb.check_jacobians(g, vals, _va + (ks, [L(t_) for t_ in _lk]), X)
+                _t = time.time(); _rg = gtsam.LevenbergMarquardtOptimizer(g, vals, p).optimize()
+                print(f"  GTSAM: final error {g.error(_rg):.6g}, {time.time() - _t:.2f} s", flush=True)
+                for _dev in os.environ.get("WBA_GPUBA_DEV", "cpu mps").split():
+                    _sw = _gb.solve_window_mix if _dev == "mix" else lambda *x_, **y_: _gb.solve_window(*x_[:11], _dev, **y_)
+                    _rv, _e, _it, _s = _sw(g, vals, ks, X, V, B, L, [L(t_) for t_ in _lk], _va, a.iters, a.lm_rtol,
+                                           log=lambda s_: print(s_, flush=True))
+                    _dp = max(np.linalg.norm(_rv.atPose3(X(k)).translation() - _rg.atPose3(X(k)).translation()) for k in ks)
+                    print(f"  gpuba[{_dev}] vs GTSAM: max keyframe position difference {_dp * 100:.2f} cm, error {_e:.6g} vs {g.error(_rg):.6g}", flush=True)
+                if os.environ.get("WBA_GPUBA_EXIT"):
+                    raise SystemExit(0)
+            if os.environ.get("WBA_GPUBA") == "all" and (not local_now or os.environ.get("WBA_GPUBA_DEV") == "mix"):   # every window solved by fastslam/gpuba.py instead of GTSAM's LM
+                if "_gb" not in globals():
+                    import importlib.util as _iu
+                    _sp = _iu.spec_from_file_location("gpuba", os.path.join(os.path.dirname(os.path.abspath(__file__)), "../fastslam/gpuba.py"))
+                    _gb = _iu.module_from_spec(_sp); _sp.loader.exec_module(_gb)
+                _lk = list(lm_obs); _li = {t_: i for i, t_ in enumerate(_lk)}
+                _fx = sorted({k for obs in lm_obs.values() for k, _, _ in obs} - var_set)   # --local: fixed keyframes, after the variables
+                _ki = {k: i for i, k in enumerate(ks_var + _fx)}
+                _fix = (np.stack([est_T[k][:3, :3] for k in _fx]), np.stack([est_T[k][:3, 3] for k in _fx])) if _fx else None
+                _ob = [(_ki[k], _li[ti], kfs[k]["v"][c]["qpts"][f], Ks[c], gBk.get((k, c), gB[c]).matrix()) for ti, obs in lm_obs.items() for k, c, f in obs]
+                _va = (np.array([o[0] for o in _ob]), np.array([o[1] for o in _ob]), np.array([o[2] for o in _ob], float),
+                       np.array([o[3] for o in _ob]), np.array([o[4] for o in _ob]), a.px)
+                e0 = g.error(vals)
+                _dv = os.environ.get("WBA_GPUBA_DEV", "mps")
+                r, _e, _it, _ = (_gb.solve_window_mix(g, vals, ks_var, X, V, B, L, [L(t_) for t_ in _lk], _va, a.iters, a.lm_rtol, log=lambda s_: None, fixed=_fix)
+                                 if _dv == "mix" else _gb.solve_window(g, vals, ks, X, V, B, L, [L(t_) for t_ in _lk], _va, a.iters, a.lm_rtol,
+                                                                       _dv, log=lambda s_: None))
+                opt = type("GpuOpt", (), {"error": lambda self: _e, "iterations": lambda self: _it})()
+                if os.environ.get("WBA_GPUBA_CMP"):   # check: GTSAM's LM on the same graph (local windows: TriangulationFactors)
+                    _rg = gtsam.LevenbergMarquardtOptimizer(g, vals, p).optimize()
+                    _dp = max(np.linalg.norm(_rg.atPose3(X(k)).translation() - r.atPose3(X(k)).translation()) for k in ks_var)
+                    print(f"  cmp {'local' if local_now else 'full'} {len(ks_var)} var / {len(_fx)} fixed kfs: GPU error {_e:.6g}, "
+                          f"GTSAM {g.error(_rg):.6g}, max kf position diff {_dp * 100:.2f} cm", flush=True)
+            else:
+                e0, r = g.error(vals), opt.optimize()
             TM["solve"] = time.time() - t_win - sum(TM.values())
             if a.span <= 0 or os.environ.get("WBA_ERRS"):
                 print(f"  solve: error {e0:.4g} -> {opt.error():.4g} in {opt.iterations()} of {a.iters} iterations", flush=True)
-            for k in ks:
+            for k in ks_var:
                 est_T[k] = r.atPose3(X(k)).matrix(); est_v[k] = r.atVector(V(k)); est_b[k] = r.atConstantBias(B(k))
             if a.focal_online:
                 est_f.update({c: r.atCal3f(FK(c)).f() for c in (0, 1)})
