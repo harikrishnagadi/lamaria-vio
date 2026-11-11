@@ -83,7 +83,7 @@ except FileNotFoundError:
             kp, d = sift.detectAndCompute(cv2.imread(f"{base}/{a.seq}/aria/cam{c}/data/{names[c][k['i'], 1]}", cv2.IMREAD_GRAYSCALE), None)
             f[c] = dict(qpts=np.float32([p.pt for p in kp]), qdesc=d if d is not None else np.zeros((0, 128), np.float32))
         feats.append(f)
-    pickle.dump(feats, open(fcache, "wb"))
+    from sift_u8 import conv; pickle.dump(conv(feats), open(fcache, "wb"))   # as window_ba
     print(f"SIFT: {np.mean([len(f[0]['qpts']) for f in feats]):.0f} per image, {time.time() - t0:.0f}s", flush=True)
 for k, f in zip(kfs, feats):
     k["v"] = f

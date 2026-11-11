@@ -53,7 +53,7 @@ def fmt(d):
 ref = np.hypot(a.ref_h, a.ref_up) if a.ref_h else None
 print(f"{a.seq} segment {a.t0:.0f}-{a.t1:.0f} s ({t[-1] - t[0]:.0f} s of IMU)" + (f"; reference 3D chord {ref:.1f} m (horiz {a.ref_h}, up {a.ref_up})" if ref else ""))
 d = pb[1] - pb[0] + outside; print(f"  Basalt              {fmt(d)}" + (f"  ({(np.linalg.norm(d) / ref - 1) * 100:+.0f}%)" if ref else ""))
-for name, cal, z in (("raw", False, False), ("cal", True, False), ("cal+zupt", True, True)):
+for name, cal, z in (("raw", False, False), ("raw+zupt", False, True), ("cal", True, False), ("cal+zupt", True, True)):
     d, vmax = run(Rb, cal, z)
     line = f"  IMU {name:15s} {fmt(d)}  max horiz speed {vmax:4.1f} m/s" + (f"  ({(np.linalg.norm(d) / ref - 1) * 100:+.0f}%)" if ref else "")
     sens = []

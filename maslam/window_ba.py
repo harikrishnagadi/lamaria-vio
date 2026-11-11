@@ -133,6 +133,8 @@ ap.add_argument("--toe_kf", type=float, nargs=2, default=None, metavar=("Q", "GA
                 "rows (variance by bootstrap); stereo joins once the posterior std is below GATE deg")
 ap.add_argument("--odo_scale", type=float, default=None, help="--odo_sigma: the odo link's translation times a scale state "
                 "per 60 s piece (random walk of this sigma between pieces): Basalt's shape, a scale that only changes slowly")
+ap.add_argument("--toe_oracle", type=float, default=None, help="DIAGNOSIS ONLY: --toe_online keeps its timing (stereo joins "
+                "when the toe is first measured) but uses this toe (deg, from GT: scratchpad gttoe.py) instead of the measurement")
 ap.add_argument("--toe_mem", type=float, default=0, help="--toe_online: measure from the last this many seconds (0 = all so far)")
 ap.add_argument("--lc_vlad", help="--online_loops: VLAD vocabulary (vlad.py, from training walks only); each new keyframe is "
                 "also tried against its --lc_topk most similar older keyframes by appearance, not only the nearest by the "
@@ -217,7 +219,7 @@ if a.sift:
             return f
         with mp.get_context("fork").Pool(a.jobs) as pool:
             feats = pool.map(sift_kf, kfs, chunksize=4)
-        pickle.dump(feats, open(fcache, "wb"))
+        from sift_u8 import conv; pickle.dump(conv(feats), open(fcache, "wb"))   # descriptors as uint8 on disk (a quarter of the size), float32 again on load
         print(f"SIFT: {np.mean([len(f[0]['qpts']) for f in feats]):.0f} per image, {time.time() - t0:.0f}s", flush=True)
     for k, f in zip(kfs, feats):
         k["v"] = f
@@ -1315,7 +1317,7 @@ while True:
         d = np.array(toe_rows).reshape(-1, 6)
         d = d[d[:, 0] >= kt[last] - a.toe_mem] if a.toe_mem else d
         if not a.toe_kf and kt[last] - kt[0] >= a.toe_online and len(d) >= 300 and (t_ := toe_fit(d)) is not None:
-            cur_toe = t_
+            cur_toe = t_ if a.toe_oracle is None else a.toe_oracle
             Tbl[1] = Tbc[1] @ toe_T(cur_toe); gB[1] = gtsam.Pose3(Tbl[1])   # the next windows project cam1 with it
     n_lc = 0
     if a.online_loops and r is not None:

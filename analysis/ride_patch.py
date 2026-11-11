@@ -12,6 +12,8 @@ from scipy.spatial.transform import Rotation as R, Slerp
 ap = argparse.ArgumentParser()
 ap.add_argument("seq"); ap.add_argument("tum"); ap.add_argument("out"); ap.add_argument("--calib", required=True)
 ap.add_argument("--format", choices=("tum", "final"), default="tum", help="final: the submission .txt (ns, xyz, quaternion); our BA keeps Basalt's ride, so D can patch it directly")
+ap.add_argument("--no_guard", action="store_true", help="no standing guard and no standing calibration (raw + two-end ZUPT): "
+                "the end-velocity ramp removes a constant accel offset exactly; on 5_11/5_12 it equals cal+ZUPT (debate.md)")
 ap.add_argument("--force", action="store_true", help="diagnosis: switch every segment that passes the standing guard")
 ap.add_argument("--data_root", default="/Users/hari/paper/lamaria_data/training")
 a = ap.parse_args()
@@ -50,11 +52,12 @@ def speed(x0, x1):   # Basalt's mean speed over [x0, x1]
 G = np.array([0, 0, 9.81]); rot = Slerp(tb, R.from_quat(b[:, 4:8]))
 out = b.copy(); n_sw = 0
 for s0, s1 in segs:
-    if speed(s0, s0 + 5) > 0.3 or speed(s1 - 5, s1) > 0.3:   # must start and end standing (>= 5 s near zero speed)
+    if not a.no_guard and (speed(s0, s0 + 5) > 0.3 or speed(s1 - 5, s1) > 0.3):   # must start and end standing (>= 5 s near zero speed)
         print(f"{a.seq} {s0 - tb[0]:.0f}-{s1 - tb[0]:.0f} s: not standing at both ends, keep Basalt"); continue
     m = (ti >= s0) & (ti <= s1); t = ti[m]
     aw = rot(t).apply(imu[m, 4:7]) - G
-    aw -= aw[t < s0 + 10].mean(0)
+    if not a.no_guard:
+        aw -= aw[t < s0 + 10].mean(0)
     dt = np.diff(t, prepend=t[0])
     v = (pos(s0 + 1) - pos(s0 - 1)) / 2 + np.cumsum(aw * dt[:, None], axis=0)
     v -= np.outer((t - t[0]) / (t[-1] - t[0]), v[-1] - (pos(s1 + 1) - pos(s1 - 1)) / 2)
