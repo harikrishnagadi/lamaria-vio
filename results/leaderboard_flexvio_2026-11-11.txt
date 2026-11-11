@@ -1,0 +1,10 @@
+# FlexVIO on the LaMAria test leaderboard, Score 2D, read 2026-11-11 evening (after the cross-walk candidate cand_xrec_1111.zip went up)
+# challenge means: Short 88.5 (#3), Medium 81.8 (#1), Long 79.3 (#1), Low light 82.4 (#3), Moving platform 34.0 (#6); mean over 63 walks 75.6
+sequence_1_1..1_18: 84.9 77.1 88.7 69.9 90.2 93.4 91.7 99.3 94.9 92.4 89.4 91.6 88.8 88.3 88.9 86.4 83.8 93.1
+sequence_2_1..2_10: 76.3 79.9 87.3 76.7 66.7 83.1 78.5 93.4 89.9 86.1
+sequence_3_1..3_16: 77.7 77.8 77.5 87.4 83.6 79.7 91.0 82.8 80.2 82.6 76.0 83.5 72.9 75.9 68.0 71.9
+sequence_4_1..4_9: 82.2 53.3 87.2 82.0 71.9 93.5 95.5 85.4 90.7
+sequence_5_1..5_10: 31.4 39.6 76.6 34.6 3.4 0.0 30.8 87.1 0.1 36.8
+# others, challenge means (Short / Medium / Long / Low light / Moving; mean over 63): (r) Aria's SLAM 90.7 / 78.5 / 70.9 / 84.2 / 55.0 (77.1);
+# SLAM Dunk 89.6 / 78.9 / 71.1 / 85.4 / 52.3 (76.7); GroundedSLAM 87.0 / 72.7 / 70.8 / 81.9 / 49.8 (74.0); RedComet 75.5 / 65.8 / 61.3 / 77.6 / 53.1 (67.1)
+# previous FlexVIO entry: 73.1 / 62.9 / 56.7 / 69.7 / 28.1 (59.7)
