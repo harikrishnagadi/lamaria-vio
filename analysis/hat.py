@@ -1,7 +1,7 @@
 # three-cornered hat: from pairwise Sim3 ATEs of three trajectories with independent errors, e_i^2 = (d_ij^2 + d_ik^2 - d_jk^2)/2;
 # checked against GT on training walks (diagnosis); usage: hat.py
 import numpy as np, os
-R = os.path.expanduser('~/paper/lamaria_runs/'); V = os.path.expanduser('~/paper/lamaria_code/visloc_run/vio_ref/')
+R = os.path.expanduser('~/paper/lamaria_runs/'); V = os.path.expanduser('~/paper/lamaria_runs/visloc/vio_ref/')
 def load(f, ns):
     d = np.loadtxt(f); return (d[:, 0] / 1e9 if ns else d[:, 0]), d[:, 1:4]
 def sim3(A, B):

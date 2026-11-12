@@ -3,8 +3,8 @@
 source ~/miniconda3/etc/profile.d/conda.sh; conda activate gtsam_tbb; cd ~/paper/lamaria_runs/e6
 F="0.25 0.5 0.75"; V="base both25 both50 both75 scaleyaw scale25 scale50 scale75 scale yaw25 yaw50 yaw75 yaw"
 for s in R_01_easy R_02_easy R_03_easy R_04_medium R_05_medium R_06_medium R_07_medium R_08_hard R_09_hard R_10_hard R_11_5cp R_12_10cp R_13_15cp; do
-  python ~/paper/lamaria_code/analysis/oracle.py ~/paper/lamaria_code/results/submit_train_final/slam/$s.txt ~/paper/lamaria_runs/${s}_gt.tum $s $F > $s.log 2>&1
-  cp ~/paper/lamaria_code/results/submit_train_final/slam/$s.txt ${s}_base.txt
+  python ~/paper/lamaria_code/analysis/oracle.py ~/paper/lamaria_runs/submissions/2026-11-01/submit_train_final/slam/$s.txt ~/paper/lamaria_runs/${s}_gt.tum $s $F > $s.log 2>&1
+  cp ~/paper/lamaria_runs/submissions/2026-11-01/submit_train_final/slam/$s.txt ${s}_base.txt
   for v in $V; do
     if [ -d ~/paper/lamaria_data/training/$s/control_points ]; then
       cp ${s}_$v.txt ~/paper/lamaria_runs/${s}_e6$v.txt

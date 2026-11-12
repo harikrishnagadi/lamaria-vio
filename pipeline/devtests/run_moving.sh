@@ -13,11 +13,11 @@ for s in sequence_5_11 sequence_5_12; do
   ser=$(python -c "from projectaria_tools.core import data_provider as d; print(d.create_vrs_data_provider('$H/${s}_head.vrs').get_metadata().device_serial)" 2>/dev/null | tail -1)
   case $ser in 1WM093701G1276) cal=(--calib calib_devA_rect.npy);; 1WM09370081264) cal=(--calib calib_devB_rect.npy);; *) cal=();; esac
   echo "$(date +%H:%M) $s device $ser ${cal[*]}"
-  [ -s $C/visloc_run/vio_ref/$s.tum ] || bash $C/visloc_run/run_vio_ref.sh $s
-  [ -s $C/visloc_run/vio_ref/$s.tum ] || { echo "$s basalt failed: $(tail -3 $C/visloc_run/vio_ref/$s.log)"; continue; }
+  [ -s ~/paper/lamaria_runs/visloc/vio_ref/$s.tum ] || bash $C/visloc_run/run_vio_ref.sh $s
+  [ -s ~/paper/lamaria_runs/visloc/vio_ref/$s.tum ] || { echo "$s basalt failed: $(tail -3 ~/paper/lamaria_runs/visloc/vio_ref/$s.log)"; continue; }
   echo "$(date +%H:%M) $s basalt done $(el)"
   conda activate gtsam_tbb; cd $C/maslam; r=$M/bzr_$s.txt
-  [ -s $r ] || python vio_to_db.py $C/visloc_run/vio_ref/$s.tum $s --out $r > $M/$s.db.log 2>&1 || { echo "$s vio_to_db failed"; continue; }
+  [ -s $r ] || python vio_to_db.py ~/paper/lamaria_runs/visloc/vio_ref/$s.tum $s --out $r > $M/$s.db.log 2>&1 || { echo "$s vio_to_db failed"; continue; }
   o=$M/off_$s.txt
   WBA_NOSKIP=1 python window_ba.py $r $s --imu_rect ${cal[@]} --odo_sigma 0.01 0.02 --offsets 1 2 3 4 6 8 12 16 24 32 48 64 96 128 192 256 \
     --sift 1500 --contrast 0.01 --span 240 --every 8 --causal --online_loops --stereo 2 --stereo_zmax 5 --toe_online 60 --odo_sigma 0.01 0.1 --live_scale --out $o > $o.log 2>&1 \

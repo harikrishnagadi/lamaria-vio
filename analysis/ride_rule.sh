@@ -2,7 +2,7 @@
 # ride_rule.sh <seq> [min_imu_m]: the full moving-platform rule over a whole walk, GT-free: steps-only segments (ride_detect.py,
 # quiet 0.4), then per segment Basalt's chord vs the IMU cal+zupt chord (ride_imu.py); SWITCH to the IMU ride when
 # Basalt < 0.6 x IMU and the IMU chord >= min_imu_m (default 20 m: a standing segment's chords are both ~noise)
-q=$1; MIN=${2:-20}; A=~/paper/lamaria_code/analysis; T=~/paper/lamaria_code/visloc_run/vio_ref/$q.tum
+q=$1; MIN=${2:-20}; A=~/paper/lamaria_code/analysis; T=~/paper/lamaria_runs/visloc/vio_ref/$q.tum
 cd ~/paper/lamaria_code/maslam
 segs=$(python3 $A/ride_detect.py $q --vib 0 --quiet 0.4 | sed 's/.*rides (s): //; s/  \[.*//; s/,//g')
 for s in $segs; do

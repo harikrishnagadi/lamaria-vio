@@ -4,7 +4,7 @@ from scipy.spatial.transform import Rotation as Rot, Slerp
 H = os.path.expanduser("~/paper/"); SP = f"{H}lamaria_runs/speed/"
 DEVB = ("R_08_hard", "R_09_hard", "R_10_hard", "sequence_1_19", "sequence_1_20")   # serial 1WM09370081264, as prof.sh
 TRAIN = "R_01_easy:k01,R_02_easy:k02,R_03_easy:k03,R_04_medium:k04,R_05_medium:k05,R_06_medium:k06,R_07_medium:k07,R_08_hard:k08,R_09_hard:k09,R_10_hard:k10"
-TEST = f"{H}lamaria_code/results/test/"   # test walks (xrec_prep.py): the submission's estimates in final/, device serials in work/
+TEST = f"{H}lamaria_runs/test_submission/"   # test walks (xrec_prep.py): the submission's estimates in final/, device serials in work/
 CAM = int(os.environ.get("XREC_CAM", "0"))   # 1: the right camera's images, intrinsics and pose (same file names and timestamps as cam0). In 4_11's dark
 # stretches 18 of 240 candidate pairs verify right-to-right against 8 left-to-left (scratchpad cam1probe.py)
 CAM1 = set(os.environ.get("XREC_CAM1", "").split(","))   # walk tags that use the right camera while the others stay left (right-to-left: 10 of 240)

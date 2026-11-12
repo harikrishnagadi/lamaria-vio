@@ -8,7 +8,7 @@
 #   (WBA_NOSKIP, so CPU load and sleep do not change the result), final trajectory -> final/<seq>.txt; walks prepared here
 #   leave their image-free package (caches) on the Air in ~/paper/airprep_mac/<seq> so they can be solved again
 AIRD=/Volumes/SSD/lamaria_data/test; B=https://cvg-data.inf.ethz.ch/lamaria
-D=~/paper/lamaria_data/training; C=~/paper/lamaria_code; O=$C/results/test; H=~/paper/lamaria_data/vrs_head; mkdir -p $O/slam $O/work $O/logs
+D=~/paper/lamaria_data/training; C=~/paper/lamaria_code; O=~/paper/lamaria_runs/test_submission; H=~/paper/lamaria_data/vrs_head; mkdir -p $O/slam $O/work $O/logs
 source ~/miniconda3/etc/profile.d/conda.sh
 seqs=($(cat ~/paper/lamaria_data/test_seqs.txt))
 slept_since(){ pmset -g log | grep 'Entering Sleep' | tail -1 | cut -c1-19 | xargs -I{} date -j -f '%Y-%m-%d %H:%M:%S' {} +%s | awk -v t=$1 '{exit !($1 >= t)}'; }   # a system sleep since epoch $1 (a closed lid)
@@ -39,7 +39,7 @@ prep(){
   s=$1; T0=$(date +%s)
   if ssh -o BatchMode=yes -o ConnectTimeout=8 air "test -f ~/paper/airprep/$s/.done" 2>/dev/null; then   # prepared on the Air (pipeline/air_prep.sh): no images needed
     mkdir -p $D/$s; { ssh -o BatchMode=yes -o ConnectTimeout=8 air-lan true 2>/dev/null && h=air-lan || h=air; ssh -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=4 $h "tar -C ~/paper/airprep/$s -cf - --exclude='*.log' --exclude='cache.*' --exclude='basalt.out' ." | tar -C $D/$s -xf -; } || { echo "$s air pull failed"; return 1; }
-    mv $D/$s/bzr_$s.txt* $O/work/ && mv $D/$s/serial $O/work/$s.serial && mkdir -p $C/visloc_run/vio_test && mv $D/$s/$s.tum $D/$s/$s.txt $C/visloc_run/vio_test/ 2>/dev/null
+    mv $D/$s/bzr_$s.txt* $O/work/ && mv $D/$s/serial $O/work/$s.serial && mkdir -p ~/paper/lamaria_runs/visloc/vio_test && mv $D/$s/$s.tum $D/$s/$s.txt ~/paper/lamaria_runs/visloc/vio_test/ 2>/dev/null
     [ -s $O/work/bzr_$s.txt ] && ls $O/work/bzr_$s.txt.sift*.pkl > /dev/null 2>&1 || { echo "$s air package incomplete"; return 1; }
     touch $O/work/$s.ready; echo "$(date +%H:%M) $s prepared on the Air, pulled in $(( $(date +%s) - T0 )) s, device $(cat $O/work/$s.serial)"; return 0
   fi
@@ -53,10 +53,10 @@ prep(){
   [ -s $D/$s/imu_rect.txt ] || (cd $C/analysis && python imu_rectify.py $H/${s}_head.vrs $s >> $O/logs/$s.prep.log 2>&1) || { echo "$s imu_rectify failed"; return 1; }
   python -c "from projectaria_tools.core import data_provider as d; print(d.create_vrs_data_provider('$H/${s}_head.vrs').get_metadata().device_serial)" 2>/dev/null | tail -1 > $O/work/$s.serial
   while pgrep -f "run_vio_test.sh $s\$" > /dev/null; do sleep 30; done   # an earlier loop's Basalt on this walk
-  [ -s $C/visloc_run/vio_test/$s.tum ] || bash $C/visloc_run/run_vio_test.sh $s
-  [ -s $C/visloc_run/vio_test/$s.tum ] || { echo "$s basalt failed"; return 1; }
+  [ -s ~/paper/lamaria_runs/visloc/vio_test/$s.tum ] || bash $C/visloc_run/run_vio_test.sh $s
+  [ -s ~/paper/lamaria_runs/visloc/vio_test/$s.tum ] || { echo "$s basalt failed"; return 1; }
   conda activate gtsam_tbb
-  [ -s $O/work/bzr_$s.txt ] || (cd $C/maslam && python vio_to_db.py $C/visloc_run/vio_test/$s.tum $s --out $O/work/bzr_$s.txt > $O/logs/$s.db.log 2>&1) || { echo "$s vio_to_db failed"; return 1; }
+  [ -s $O/work/bzr_$s.txt ] || (cd $C/maslam && python vio_to_db.py ~/paper/lamaria_runs/visloc/vio_test/$s.tum $s --out $O/work/bzr_$s.txt > $O/logs/$s.db.log 2>&1) || { echo "$s vio_to_db failed"; return 1; }
   touch $O/work/$s.ready; echo "$(date +%H:%M) $s prepared in $(( $(date +%s) - T0 )) s, device $(cat $O/work/$s.serial)"
 }
 solve(){
@@ -73,7 +73,7 @@ solve(){
     --online_loops --stereo 2 --stereo_zmax 5 --toe_online 60 --odo_sigma 0.01 0.1 --live_scale --out $O/work/onl_$s.txt > $O/logs/$s.onl.log 2>&1
   if [ -s $O/work/onl_$s.txt.causal ] && [ -z "$OFFLINE" ] && slept_since $T0; then mv $O/work/onl_$s.txt.causal $O/work/onl_$s.slept.causal
     echo "$(date +%H:%M) $s solve invalid: the Mac slept during it; solved again next pass"; cd $C; return 2
-  elif [ -s $O/work/onl_$s.txt.causal ]; then cp $O/work/onl_$s.txt.causal $O/slam/$s.txt; cp $C/visloc_run/vio_test/$s.txt $O/work/basalt_$s.txt 2>/dev/null
+  elif [ -s $O/work/onl_$s.txt.causal ]; then cp $O/work/onl_$s.txt.causal $O/slam/$s.txt; cp ~/paper/lamaria_runs/visloc/vio_test/$s.txt $O/work/basalt_$s.txt 2>/dev/null
     echo "$(date +%H:%M) $s solved in $(( $(date +%s) - T0 )) s ${cal[2]:-factory}: $(grep -a 'wrote.*causal' $O/logs/$s.onl.log | cut -d: -f2-)"
     [ -n "$OFFLINE" ] && mkdir -p $O/final && cp $O/work/onl_$s.txt $O/final/$s.txt
     if [ -n "$OFFLINE" ] && ! ssh -o BatchMode=yes -o ConnectTimeout=8 air "test -f ~/paper/airprep/$s/.done" 2>/dev/null; then   # keep it solvable

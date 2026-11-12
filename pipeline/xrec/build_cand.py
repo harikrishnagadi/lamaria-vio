@@ -1,5 +1,5 @@
 # build_cand.py <graph label> <out dir>: the 63 test walks' graph outputs (off_<tag>_<label>.txt) as a LaMAria submission folder <out dir>/slam/<seq>.txt,
-# each checked against the current submission file results/test/final/<seq>.txt: same rows and timestamps, finite, unit quaternions, increasing time;
+# each checked against the current submission file lamaria_runs/test_submission/final/<seq>.txt: same rows and timestamps, finite, unit quaternions, increasing time;
 # and how far the graph moved the walk (residual after a similarity fit of new to old). Nothing is uploaded.
 import os, re, sys, numpy as np
 H = os.path.expanduser("~/paper/"); X = H + "lamaria_runs/xrec/"; lab, out = sys.argv[1:3]; os.makedirs(out + "/slam", exist_ok=True)
@@ -9,7 +9,7 @@ def ume(A, B):
     c = (D * np.diag(S)).sum() / (a ** 2).sum() * len(A); return c, R, mb - c * R @ ma
 rep = []
 for st in spec.split(","):
-    seq, tag = st.split(":"); new = np.loadtxt(f"{X}off_{tag}_{lab}.txt"); old = np.loadtxt(f"{H}lamaria_code/results/test/final/{seq}.txt")
+    seq, tag = st.split(":"); new = np.loadtxt(f"{X}off_{tag}_{lab}.txt"); old = np.loadtxt(f"{H}lamaria_runs/test_submission/final/{seq}.txt")
     assert new.shape == old.shape and np.array_equal(new[:, 0], old[:, 0]), f"{seq}: rows or timestamps differ"
     assert np.isfinite(new).all() and (np.diff(new[:, 0]) > 0).all() and np.abs(np.linalg.norm(new[:, 4:8], axis=1) - 1).max() < 1e-6, f"{seq}: bad values"
     c, R, t = ume(new[::20, 1:4], old[::20, 1:4]); d = np.linalg.norm(c * new[::20, 1:4] @ R.T + t - old[::20, 1:4], axis=1)

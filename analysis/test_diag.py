@@ -5,7 +5,7 @@ import numpy as np
 from scipy.stats import spearmanr
 
 P = json.load(open(sys.argv[1]))
-T = os.path.expanduser("~/paper/lamaria_code/results/test")
+T = os.path.expanduser("~/paper/lamaria_runs/test_submission")
 sc = lambda name: {s: v["0"] for s, v in P[name].items() if v.get("0") is not None}
 us, dunk, gr, aria, vis = (sc(n) for n in ("FlexVIO", "SLAM Dunk", "GroundedSLAM", "(r) Aria's SLAM", "visloc-rs"))
 seqs = sorted(us, key=lambda s: tuple(map(int, s.split("_")[1:])))

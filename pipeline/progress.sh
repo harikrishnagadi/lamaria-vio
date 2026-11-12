@@ -11,7 +11,7 @@ show(){   # show <name> <rows>
   print -r -- "$out"
 }
 while :; do
-  finals=($(ls $C/results/test/final | sed 's/^sequence_//; s/\.txt$//')); body=""; theirs=()
+  finals=($(ls ~/paper/lamaria_runs/test_submission/final | sed 's/^sequence_//; s/\.txt$//')); body=""; theirs=()
   for h in $servers; do
     rows=$(ssh -o BatchMode=yes -o ConnectTimeout=8 ${h#*:} 'bash -s' < $S 2>/dev/null)
     finals+=($(print -r -- "$rows" | grep '|100|' | cut -d'|' -f1)); theirs+=($(print -r -- "$rows" | cut -d'|' -f1))

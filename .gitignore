@@ -28,3 +28,4 @@ visloc_run/vio_toe/
 visloc_run/vtslam_*/
 visloc_run/vtwork_*/
 visloc_run/vtlogs_*/
+.blender-toolkit/
