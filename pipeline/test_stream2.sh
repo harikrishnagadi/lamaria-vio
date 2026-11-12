@@ -58,7 +58,7 @@ prep(){
   [ -s ~/paper/lamaria_runs/visloc/vio_test/$s.tum ] || bash $C/visloc_run/run_vio_test.sh $s
   [ -s ~/paper/lamaria_runs/visloc/vio_test/$s.tum ] || { echo "$s basalt failed"; return 1; }
   conda activate gtsam_tbb
-  [ -s $O/work/bzr_$s.txt ] || (cd $C/maslam && python vio_to_db.py ~/paper/lamaria_runs/visloc/vio_test/$s.tum $s ${KF:+--kf_every $KF} --out $O/work/bzr_$s.txt > $O/logs/$s.db.log 2>&1) || { echo "$s vio_to_db failed"; return 1; }
+  [ -s $O/work/bzr_$s.txt ] || (cd $C/maslam && python vio_to_db.py ~/paper/lamaria_runs/visloc/vio_test/$s.tum $s ${KF:+--kf_every=$KF} --out $O/work/bzr_$s.txt > $O/logs/$s.db.log 2>&1) || { echo "$s vio_to_db failed"; return 1; }
   touch $O/work/$s.ready; echo "$(date +%H:%M) $s prepared in $(( $(date +%s) - T0 )) s, device $(cat $O/work/$s.serial)"
 }
 solve(){
