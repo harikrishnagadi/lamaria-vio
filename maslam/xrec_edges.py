@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from xrec_common import TRAIN, load_walks, keyframes
 dpath, out = sys.argv[1:3]; spec = sys.argv[3] if len(sys.argv) > 3 else TRAIN; suf = sys.argv[4] if len(sys.argv) > 4 else "_4hzc"
 lgt = set(sys.argv[5].split(",")) - {""} if len(sys.argv) > 5 else set(); guide = sys.argv[6] if len(sys.argv) > 6 else ""
-TOPK, NB, MIN_PNP = 5, 20, 30   # retrieval depth, triangulation neighbour offset (20 frames = 1 s at 20 Hz), edge floor
+TOPK, NB, MIN_PNP = int(os.environ.get("XREC_TOPK", "5")), 20, 30   # retrieval depth, triangulation neighbour offset (20 frames = 1 s at 20 Hz), edge floor
 OFFS = [s_ * m * NB for m in map(int, os.environ.get("XREC_NB", "1").split(",")) for s_ in (-1, 1)]   # map neighbours, in frames. XREC_NB=1,2,4 also takes the
 # frames 2 s and 4 s away: of 400 night candidates of 4_11 without an edge 37 had >= 30 two-view inliers, but too few of them on points of the +-1 s map
 WIN = os.environ.get("XREC_WIN") == "1"   # learned matcher: the query's keyframes before and after it are matched too and the three are localised as one rig
@@ -21,6 +21,7 @@ W, walks = load_walks(spec, suf); rows = keyframes(walks)   # descriptor order =
 wk = np.array([r[0] for r in rows]); fi = np.array([r[1] for r in rows])
 def tof(w, i): return float(walks[w]["names"][i, 0])
 sel = np.nonzero([not lgt or W[w][1] in lgt for w in wk])[0]   # the querying keyframes: all, or the listed walks'
+if os.environ.get("XREC_QSEL"): sel = np.load(os.environ["XREC_QSEL"])   # only these keyframes query (rows indices): the unlinked start of a moving-platform walk
 GS, GK = (int(x) for x in (sys.argv[7] if len(sys.argv) > 7 else "1:10").split(":"))
 cok = np.array([len(sys.argv) <= 8 or t in sys.argv[8].split(",") for _, t in W])   # walks candidates may come from
 if guide:   # top-5 by descriptor links 1 of the ~6 walks that pass a keyframe (3_18: 24% of keyframes linked, 100% have a walk within 10 m)
@@ -41,7 +42,7 @@ if guide:   # top-5 by descriptor links 1 of the ~6 walks that pass a keyframe (
 else:
     D = np.load(dpath).astype(np.float32); assert len(D) == len(rows), (len(D), len(rows))
     def top_rows(idx):   # these keyframes' TOPK most similar keyframes from other walks
-        s = D[idx] @ D.T; s[wk[idx, None] == wk[None]] = -9; p = np.argpartition(-s, TOPK, 1)[:, :TOPK]
+        s = D[idx] @ D.T; s[wk[idx, None] == wk[None]] = -9; s[:, ~cok[wk]] = -9; p = np.argpartition(-s, TOPK, 1)[:, :TOPK]
         return np.take_along_axis(p, np.argsort(-np.take_along_axis(s, p, 1), 1), 1)
 top = np.full((len(rows), TOPK), -1)   # -1: not a querying keyframe, or no candidate
 with mp.get_context("fork").Pool(8) as pool:   # in row blocks (the full matrix of 80+ walks does not fit in memory), 8 at once: one process needs ~55 min on 84 walks
