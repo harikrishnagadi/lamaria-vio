@@ -29,3 +29,13 @@ visloc_run/vtslam_*/
 visloc_run/vtwork_*/
 visloc_run/vtlogs_*/
 .blender-toolkit/
+# Compiled binaries, scratch backups, and colab transfer bundles
+maslam/flex_viba/flex_viba
+*.dylib
+*.so
+*.o
+*.pre_*.py
+*.pre_*.sh
+colab/
+maslam/flex_viba/colab/
+.claude/

@@ -14,11 +14,22 @@ D=~/paper/lamaria_data/training; C=~/paper/lamaria_code; O=${O:-$HOME/paper/lama
 source ~/miniconda3/etc/profile.d/conda.sh
 seqs=($(cat ~/paper/lamaria_data/test_seqs.txt))
 slept_since(){ pmset -g log | grep 'Entering Sleep' | tail -1 | cut -c1-19 | xargs -I{} date -j -f '%Y-%m-%d %H:%M:%S' {} +%s | awk -v t=$1 '{exit !($1 >= t)}'; }   # a system sleep since epoch $1 (a closed lid)
-freegb(){ df -k ~ | awk 'NR==2{print int($4/1048576)}'; }
+freegb(){ df -k ~/paper/ | awk 'NR==2{print int($4/1048576)}'; }   # the data's disk (the Air: its SSD, not the home disk)
+pget(){   # pget <url> <out> <bytes>: ETH gives one connection ~27 MB/s and four ~43 MB/s (Air, 11-25): four ranges in parallel, each
+  # resumed from what it has (curl -r from its current size, appended), then joined in place (peak disk = file + one quarter)
+  local u=$1 o=$2 n=$3 i a b h
+  for i in 0 1 2 3; do a=$(( n * i / 4 )); b=$(( n * (i + 1) / 4 - 1 ))
+    ( for t in 1 2 3 4 5; do h=$(stat -f%z $o.p$i 2>/dev/null || echo 0); [ $h -gt $(( b - a )) ] && break
+        curl --connect-timeout 10 -fsS --retry 5 --retry-delay 10 --speed-limit 20000 --speed-time 120 -r $(( a + h ))-$b $u >> $o.p$i; done ) &
+  done; wait
+  for i in 0 1 2 3; do [ "$(stat -f%z $o.p$i 2>/dev/null)" = "$(( n * (i + 1) / 4 - n * i / 4 ))" ] || return 1; done
+  [ -s $o ] && rm -f $o   # an older single-connection partial
+  mv $o.p0 $o && for i in 1 2 3; do cat $o.p$i >> $o && rm -f $o.p$i; done
+}
 getzip(){   # zip from the Air (or ETH) -> prepare_seq; called under zip.lock
   sz=$([ -n "$ETH_FIRST" ] || ssh -o BatchMode=yes -o ConnectTimeout=8 air "test -f $AIRD/$s/.done && stat -f%z $AIRD/$s/$s.zip" 2>/dev/null)   # the Air has it ready (ETH_FIRST=1: ETH, a second link while away)
   if [ -n "$sz" ]; then
-    until [ $(( $(freegb) - sz / 500000000 )) -ge 30 ]; do sleep 60; done   # zip + its unzipped copy
+    until [ $(( $(freegb) - sz / 500000000 )) -ge ${FREEMIN:-30} ]; do sleep 60; done   # zip + its unzipped copy
     mkdir -p $D/$s
     for i in 1 2 3; do   # scp, not macOS rsync (truncates multi-GB files); the link to the Air can reset mid-copy
       [ "$(stat -f%z $D/$s/$s.zip 2>/dev/null)" = "$sz" ] && break
@@ -28,10 +39,10 @@ getzip(){   # zip from the Air (or ETH) -> prepare_seq; called under zip.lock
     [ "$(stat -f%z $D/$s/$s.zip 2>/dev/null)" = "$sz" ] || { echo "$s pull failed"; return 1; }
     ssh -o BatchMode=yes air "rm -f $AIRD/$s/$s.zip; touch $AIRD/$s/.consumed"
   else   # the Air does not have it ready, is unreachable, or already handed it over: straight from ETH
-    until [ $(( $(freegb) - $(curl -sIL $B/asl_folder/test/$s.zip | awk 'tolower($1)=="content-length:"{v=$2} END{print int(v/5e8)}' | tr -d '\r') )) -ge 30 ]; do sleep 60; done
-    mkdir -p $D/$s; for f in aria pinhole; do [ -s $D/$s/${f}_calibration.json ] || curl -fsS --retry 5 -o $D/$s/${f}_calibration.json $B/${f}_calibrations/test/$s.json; done
-    sz=$(curl -sIL $B/asl_folder/test/$s.zip | awk 'tolower($1)=="content-length:"{v=$2} END{print v+0}' | tr -d '\r')
-    curl -fsS --retry 5 --retry-delay 10 --speed-limit 20000 --speed-time 120 -C - -o $D/$s/$s.zip $B/asl_folder/test/$s.zip
+    [ $(( $(freegb) - $(curl --connect-timeout 10 -sIL $B/asl_folder/test/$s.zip | awk 'tolower($1)=="content-length:"{v=$2} END{print int(v/5e8)}' | tr -d '\r') )) -ge ${FREEMIN:-30} ] || { echo "$(date +%H:%M) $s does not fit the free disk yet"; return 1; }   # skip, not wait: a waiting loop holds zip.lock and blocks smaller walks
+    mkdir -p $D/$s; for f in aria pinhole; do [ -s $D/$s/${f}_calibration.json ] || curl --connect-timeout 10 -fsS --retry 5 -o $D/$s/${f}_calibration.json $B/${f}_calibrations/test/$s.json; done
+    sz=$(curl --connect-timeout 10 -sIL $B/asl_folder/test/$s.zip | awk 'tolower($1)=="content-length:"{v=$2} END{print v+0}' | tr -d '\r')
+    pget $B/asl_folder/test/$s.zip $D/$s/$s.zip $sz
     [ "$(stat -f%z $D/$s/$s.zip 2>/dev/null)" = "$sz" ] || { echo "$s ETH download failed"; return 1; }
   fi
   conda activate lamaria_eval
@@ -50,7 +61,7 @@ prep(){
     until mkdir $O/work/zip.lock 2>/dev/null; do sleep 60; done   # one zip at a time: the free-space gate cannot see another loop's download (a killed loop leaves the lock: rmdir it)
     getzip; rc=$?; rmdir $O/work/zip.lock; [ $rc -eq 0 ] || return 1
   fi
-  [ -s $H/${s}_head.vrs ] || curl -sS --retry 5 -r 0-52428799 -o $H/${s}_head.vrs $B/raw_data/test/$s.vrs
+  [ -s $H/${s}_head.vrs ] || curl --connect-timeout 10 -sS --retry 5 -r 0-52428799 -o $H/${s}_head.vrs $B/raw_data/test/$s.vrs
   conda activate lamaria_eval
   [ -s $D/$s/imu_rect.txt ] || (cd $C/analysis && python imu_rectify.py $H/${s}_head.vrs $s >> $O/logs/$s.prep.log 2>&1) || { echo "$s imu_rectify failed"; return 1; }
   python -c "from projectaria_tools.core import data_provider as d; print(d.create_vrs_data_provider('$H/${s}_head.vrs').get_metadata().device_serial)" 2>/dev/null | tail -1 > $O/work/$s.serial
@@ -73,15 +84,14 @@ solve(){
   WBA_NOSKIP=${OFFLINE:+1} python window_ba.py $r $s --imu_rect $cal --odo_sigma 0.01 0.02 --offsets ${=OFFS:-1 2 3 4 6 8 12 16 24 32 48 64 96 128 192 256} ${=WBA_EXTRA} \
     --sift 1500 --contrast 0.01 --span 240 --every 8 --causal \
     --online_loops --stereo 2 --stereo_zmax 5 --toe_online 60 --odo_sigma 0.01 0.1 --live_scale --out $O/work/onl_$s.txt > $O/logs/$s.onl.log 2>&1
+  cd ~   # 12-03: an SSD drop during the solve revokes the cwd, and cp then refuses to run ("current working directory"): sequence_3_4's result was not filed
   if [ -s $O/work/onl_$s.txt.causal ] && [ -z "$OFFLINE" ] && slept_since $T0; then mv $O/work/onl_$s.txt.causal $O/work/onl_$s.slept.causal
     echo "$(date +%H:%M) $s solve invalid: the Mac slept during it; solved again next pass"; cd $C; return 2
   elif [ -s $O/work/onl_$s.txt.causal ]; then cp $O/work/onl_$s.txt.causal $O/slam/$s.txt; cp ~/paper/lamaria_runs/visloc/vio_test/$s.txt $O/work/basalt_$s.txt 2>/dev/null
     echo "$(date +%H:%M) $s solved in $(( $(date +%s) - T0 )) s ${cal[2]:-factory}: $(grep -a 'wrote.*causal' $O/logs/$s.onl.log | cut -d: -f2-)"
     [ -n "$OFFLINE" ] && mkdir -p $O/final && cp $O/work/onl_$s.txt $O/final/$s.txt
-    if [ -n "$OFFLINE" ] && ! ssh -o BatchMode=yes -o ConnectTimeout=8 air "test -f ~/paper/airprep/$s/.done" 2>/dev/null; then   # keep it solvable
-      (cd $D/$s && tar -cf - imu.txt imu_rect.txt calib_cam0.yaml calib_cam1.yaml camstamp_cam0.txt camstamp_cam1.txt -C $O/work bzr_$s.txt bzr_$s.txt.loopdb.pkl bzr_$s.txt.odo \
-        $(cd $O/work && ls bzr_$s.txt.sift*.pkl bzr_$s.txt.*edges.r.pkl) $s.serial) | ssh -o BatchMode=yes air "mkdir -p ${PKG:-~/paper/airprep_mac}/$s && tar -C ${PKG:-~/paper/airprep_mac}/$s -xf - && touch ${PKG:-~/paper/airprep_mac}/$s/.done" \
-        || { echo "$(date +%H:%M) $s package to the Air failed; caches kept here"; cd $C; return 0; }
+    if [ -n "$OFFLINE" ]; then   # keep it solvable: its package on Google Drive (MD5-checked); only trajectories and logs stay here (Hari, 11-24)
+      w=$(zsh $C/pipeline/pkg_drive.sh $s) && echo "$(date +%H:%M) $s package on $w" || { echo "$(date +%H:%M) $s package to Drive and the Air failed; its data kept here"; cd $C; return 0; }
     fi
     rm -rf $D/$s $r.sift*.pkl $r.*.r.pkl $H/${s}_head.vrs   # images, caches; trajectories and logs stay
   else echo "$(date +%H:%M) $s window_ba failed: $(tail -2 $O/logs/$s.onl.log)"; fi   # its data stays for a rerun
@@ -94,7 +104,7 @@ while :; do   # passes over the list until every walk is solved; a walk skipped 
     [ -s $O/slam/$s.txt -o -f $O/work/$s.solvefail ] && continue; left=$((left + 1))
     if [ $1 = prep ]; then
       [ -f $O/work/$s.ready ] && continue
-      while w=0; for f in $O/work/*.ready(N); do [ -s $O/slam/${f:t:r}.txt ] || w=$((w + 1)); done; [ $w -ge $(( ${OFFLINE:-1} + 1 )) ]; do sleep 60; done   # solving + one waiting
+      while w=0; for f in $O/work/*.ready(N); do [ -s $O/slam/${f:t:r}.txt -o -f ${f:r}.solvefail ] || w=$((w + 1)); done; [ $w -ge $(( ${OFFLINE:-1} + 1 )) ]; do sleep 60; done   # solving + one waiting
       [ -n "$OFFLINE" ] && { mkdir $O/work/$s.prepclaim 2>/dev/null || continue; }   # several prep loops: one per walk
       prep $s; rc=$?; [ $rc -eq 1 ] && echo "$(date +%H:%M) $s prep failed, retried next pass"
       [ -n "$OFFLINE" ] && [ $rc -ne 0 ] && rmdir $O/work/$s.prepclaim   # retried next pass, by any loop

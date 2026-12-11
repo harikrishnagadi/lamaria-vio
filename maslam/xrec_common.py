@@ -9,8 +9,11 @@ CAM = int(os.environ.get("XREC_CAM", "0"))   # 1: the right camera's images, int
 # stretches 18 of 240 candidate pairs verify right-to-right against 8 left-to-left (scratchpad cam1probe.py)
 CAM1 = set(os.environ.get("XREC_CAM1", "").split(","))   # walk tags that use the right camera while the others stay left (right-to-left: 10 of 240)
 
-def est_path(seq, tag, suf):   # a walk's estimate: speed/off_<tag><suf>.txt, else the test submission's final/<seq>.txt
-    p = f"{SP}off_{tag}{suf}.txt"; return p if os.path.exists(p) else f"{TEST}final/{seq}.txt"
+EST = os.environ.get("XREC_EST", f"{TEST}final")   # test walks' estimates: XREC_EST=~/paper/lamaria_runs/test_4hz/final for the 12-07 re-solve
+SD = os.environ.get("XREC_SD", "")   # 12-07: a folder of other solvers' estimates <seq>.txt (SLAM Dunk's, same format and body frame); a walk found there uses it
+def est_path(seq, tag, suf):   # a walk's estimate: XREC_SD/<seq>.txt if set and present, else speed/off_<tag><suf>.txt, else the test walks' EST/<seq>.txt
+    if SD and os.path.exists(f"{SD}/{seq}.txt"): return f"{SD}/{seq}.txt"
+    p = f"{SP}off_{tag}{suf}.txt"; return p if os.path.exists(p) else f"{EST}/{seq}.txt"
 
 def dev_b(seq):   # serial 1WM09370081264: the listed training walks, and test walks by the serial test_stream2.sh stored
     p = f"{TEST}work/{seq}.serial"; return seq in DEVB or (os.path.exists(p) and open(p).read().strip() == "1WM09370081264")

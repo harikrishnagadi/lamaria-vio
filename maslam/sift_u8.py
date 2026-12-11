@@ -15,6 +15,7 @@ def conv(x):   # any (n, 128) float32 array that survives the round trip through
     if isinstance(x, np.ndarray) and x.dtype == np.float32 and x.ndim == 2 and x.shape[1] == 128 and len(x):
         u = x.astype(np.uint8)
         if np.array_equal(x, u): return U8(u)
+    if isinstance(x, np.ndarray) and x.dtype == np.uint8 and x.ndim == 2 and x.shape[1] == 128 and len(x): return U8(x)   # window_ba's workers already send uint8
     return x
 
 def digest(x, h):

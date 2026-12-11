@@ -33,6 +33,7 @@ ap.add_argument("--out", required=True)
 ap.add_argument("--data_root", default="/Users/hari/paper/lamaria_data/training")
 ap.add_argument("--imu_rect", action="store_true")
 ap.add_argument("--calib")
+ap.add_argument("--gyro_mat", help="3x3 gyro response correction G (.npy): the gyro reads (I+G)^-1 w; per device from pGT, analysis/gyro_cal_diag.py")
 ap.add_argument("--span", type=float, default=240.0)
 ap.add_argument("--every", type=float, default=30.0)
 ap.add_argument("--offsets", type=int, nargs="+", default=[1, 2, 4, 8, 16, 32, 64, 128, 256], help="keyframe gaps matched")
@@ -190,6 +191,8 @@ imu.t = imu.t - cal[0] * 1e-3
 # shortcut: a step from 10x to 1x at --warmup s, not visloc-rs's decay; upgrade if warm-up helps on the dev walks
 imu_warm = IMUHandler(f"{base}/imu_rect.txt" if a.imu_rect else f"{base}/imu.txt", noise=NOISE[:3] + (10 * NOISE[3],))
 imu_warm.t = imu.t
+if a.gyro_mat:   # SLAM Dunk's gyro response term, as a fixed per-device calibration
+    for h in (imu, imu_warm): h.gyro = h.gyro @ (np.eye(3) + np.load(a.gyro_mat)).T
 inv = np.linalg.inv
 TOE_AX = np.cross([0, 0, 1.0], inv(inv(Tbc[0]) @ Tbc[1])[:3, 3]); TOE_AX /= np.linalg.norm(TOE_AX)
 
@@ -202,10 +205,28 @@ if a.toe:   # the glasses' frame flexes per walk; same rotation as analysis/ster
     Tbc[1] = Tbc[1] @ toe_T(a.toe)
 
 # ---- SIFT on each keyframe's two images (cached next to the run; from window_sift.py) ----
+class _U8Loader(pickle.Unpickler):   # a sift_u8 cache keeps its descriptors uint8 in RAM (16 GB -> 4 GB of float32 on a 47 min walk); f32() at each use
+    def find_class(self, m, n):
+        if (m, n) == ("builtins", "getattr"):   # sift_u8.U8 pickles as getattr(ndarray, "astype")(d, float32): skip the cast
+            return lambda o, k: (lambda d, t: d) if (o is np.ndarray and k == "astype") else getattr(o, k)
+        return super().find_class(m, n)
+
+
+def f32(d):   # descriptors as the float32 they were before the uint8 cache (same values: SIFT's are whole numbers 0..255)
+    return d.astype(np.float32, copy=False)
+
+
+def fork_pool():   # OpenCV's thread pool does not survive a fork on the Air (12-01: SIFT workers hung 13 h at 0 CPU): fork with one thread
+    nt = cv2.getNumThreads(); cv2.setNumThreads(1)
+    pool = mp.get_context("fork").Pool(a.jobs)
+    cv2.setNumThreads(nt)   # the main process keeps its threads
+    return pool
+
+
 if a.sift:
     fcache = a.run + f".sift{a.sift}c{a.contrast}.pkl"
     try:
-        feats = pickle.load(open(fcache, "rb"))
+        feats = _U8Loader(open(fcache, "rb")).load()
     except FileNotFoundError:
         t0 = time.time()
         names = {c: np.loadtxt(f"{base}/camstamp_cam{c}.txt", dtype=str)[10:] for c in (0, 1)}   # v4's frame list (it skips the first 10)
@@ -215,11 +236,14 @@ if a.sift:
             for c in (0, 1):
                 assert abs(float(names[c][k["i"], 0]) - k["t"]) < 0.02, "keyframe index does not match the image list"
                 kp, d = sift.detectAndCompute(cv2.imread(f"{base}/{a.seq}/aria/cam{c}/data/{names[c][k['i'], 1]}", cv2.IMREAD_GRAYSCALE), None)
+                if d is not None and np.array_equal(d, u := d.astype(np.uint8)):
+                    d = u   # 12-02: uint8 from the worker on. As float32 a 48 min walk (sequence_3_10) held 17.7 GB here and filled the Air's disk with swap
                 f[c] = dict(qpts=np.float32([p.pt for p in kp]), qdesc=d if d is not None else np.zeros((0, 128), np.float32))
             return f
-        with mp.get_context("fork").Pool(a.jobs) as pool:
+        with fork_pool() as pool:
             feats = pool.map(sift_kf, kfs, chunksize=4)
-        from sift_u8 import conv; pickle.dump(conv(feats), open(fcache, "wb"))   # descriptors as uint8 on disk (a quarter of the size), float32 again on load
+        from sift_u8 import conv; pickle.dump(conv(feats), open(fcache, "wb"))   # descriptors as uint8 on disk (a quarter of the size)
+        feats = _U8Loader(open(fcache, "rb")).load()   # and in RAM
         print(f"SIFT: {np.mean([len(f[0]['qpts']) for f in feats]):.0f} per image, {time.time() - t0:.0f}s", flush=True)
     for k, f in zip(kfs, feats):
         k["v"] = f
@@ -341,6 +365,7 @@ def guided_pairs(i, ci, j, cj, tau):
 def ratio_matches(q, t):
     """[(query, train)] passing the 0.8 ratio test, in query order, and their distance ratios: bf.knnMatch(k=2)'s matches
     from one BLAS product (3x faster; identical on 640 R_04 pairs)"""
+    q, t = f32(q), f32(t)
     d2 = (q * q).sum(1)[:, None] + (t * t).sum(1)[None] - 2 * q @ t.T
     i2 = np.argpartition(d2, 1, axis=1)[:, :2]   # column 0: nearest, 1: second
     dd = np.sqrt(np.maximum(np.take_along_axis(d2, i2, 1), 0))
@@ -411,7 +436,7 @@ except FileNotFoundError:
                 yield from (r[j] for j in range(j0, min(j0 + 8, n)))
         res_iter = _gpu_res()
     else:
-        pool = mp.get_context("fork").Pool(a.jobs)
+        pool = fork_pool()
         res_iter = pool.imap(match_kf, range(n), chunksize=4)
     edges = []   # --causal: [(i, c, pairs)] per keyframe j, stereo as (j, -1, pairs); unions replayed per window
     for j, res in enumerate(res_iter):   # unions in the serial order; components do not depend on it
@@ -458,6 +483,8 @@ except FileNotFoundError:
     pickle.dump((tracks, n_pairs), open(cache, "wb"))
 if a.causal:   # tracks are rebuilt per window from these
     edges, tracks = tracks, []
+    for e in edges:   # pairs as uint16 arrays: as lists of tuples sequence_3_3's 232 MB cache held 3.95 GB (12-03: swap filled the Air's disk)
+        e[:] = [(i, c, np.asarray(p, np.uint16).reshape(-1, 2)) for i, c, p in e]
     parent, nodes_by_kf, replayed = {}, {}, -1
 
 
@@ -468,7 +495,7 @@ def replay(upto):
         for i, c, pairs in edges[j]:
             if c < 0 and a.toe_online and cur_toe is None:   # stereo waits for the toe-in measurement
                 continue
-            for fi, fj in pairs:
+            for fi, fj in pairs.tolist():   # Python ints, as before the uint16 arrays
                 p, q = edge_nodes(i, j, c, fi, fj)
                 union(p, q)
                 nodes_by_kf.setdefault(p[0], set()).add(p); nodes_by_kf.setdefault(q[0], set()).add(q)
@@ -679,7 +706,7 @@ vl_done = [-1]
 def vlad_upto(k):
     """--lc_vlad: VLAD of every keyframe up to k (each from its own images only, so causal)"""
     for j in range(vl_done[0] + 1, k + 1):
-        VL[j] = np.r_[[vlad_encode(kfs[j]["v"][c]["qdesc"] if kfs[j]["v"].get(c) is not None else np.zeros((0, 128), np.float32), VOCAB)
+        VL[j] = np.r_[[vlad_encode(f32(kfs[j]["v"][c]["qdesc"]) if kfs[j]["v"].get(c) is not None else np.zeros((0, 128), np.float32), VOCAB)
                        for c in (0, 1)]].ravel()
     vl_done[0] = max(vl_done[0], k)
 toe_kf = [0.0, 0.5 ** 2, None, 0]   # --toe_kf: mean (deg), variance, time of the last update, first row not yet used
@@ -703,7 +730,7 @@ def toe_measure(new, lm_obs, r):
         v0, v1 = kfs[k]["v"][0], kfs[k]["v"][1]
         if len(v0["qdesc"]) < 20 or len(v1["qdesc"]) < 20:
             continue
-        good = [m for m, m2 in (p for p in bf.knnMatch(v0["qdesc"], v1["qdesc"], k=2) if len(p) == 2)
+        good = [m for m, m2 in (p for p in bf.knnMatch(f32(v0["qdesc"]), f32(v1["qdesc"]), k=2) if len(p) == 2)
                 if m.distance < 0.8 * m2.distance and (k, m.queryIdx) in X_of]
         if len(good) < 5:
             continue
@@ -791,9 +818,9 @@ def lc_verify(ka, ca, kb, cb):
     if min(len(fa["qdesc"]), len(fb["qdesc"])) < 25:
         return None
     best_a = np.full(len(fb["qdesc"]), -1)
-    for m in bf.match(fb["qdesc"], fa["qdesc"]):
+    for m in bf.match(f32(fb["qdesc"]), f32(fa["qdesc"])):
         best_a[m.queryIdx] = m.trainIdx
-    m = np.array([(i, m0.trainIdx) for i, (m0, m1) in enumerate(bf.knnMatch(fa["qdesc"], fb["qdesc"], k=2))
+    m = np.array([(i, m0.trainIdx) for i, (m0, m1) in enumerate(bf.knnMatch(f32(fa["qdesc"]), f32(fb["qdesc"]), k=2))
                   if m0.distance < 0.8 * m1.distance and m0.distance < 300 and best_a[m0.trainIdx] == i], int).reshape(-1, 2)
     if len(m) < 25:
         return None
@@ -901,6 +928,7 @@ def close_loops(new):
     return len(lc_edges) - n_before
 
 
+_dead_opts = []   # optimizers whose optimize() threw: kept alive (GTSAM 4.3.0 segfaults freeing them, 12-04)
 cur_prior, prev_win, n_hard = None, None, 0   # --marg_prior: (k0, pose cov, velocity cov, bias cov, k0's rotation when
                                               # marginalised); the last window's (graph, result, keyframes, landmarks); fallbacks
 
@@ -1259,7 +1287,13 @@ while True:
                     print(f"  cmp {'local' if local_now else 'full'} {len(ks_var)} var / {len(_fx)} fixed kfs: GPU error {_e:.6g}, "
                           f"GTSAM {g.error(_rg):.6g}, max kf position diff {_dp * 100:.2f} cm", flush=True)
             else:
-                e0, r = g.error(vals), opt.optimize()
+                e0 = g.error(vals)
+                try:
+                    r = opt.optimize()
+                except RuntimeError as e_:   # 12-04 sequence_2_3: "Leftover keys after elimination" at window 66, and the failed optimizer's
+                    _dead_opts.append(opt)   # destructor then segfaulted (~IndexedJunctionTreeCache, GTSAM 4.3.0): it is kept, never freed
+                    print(f"  window solve failed ({str(e_).splitlines()[-1]}): solved again with a fresh optimizer", flush=True)
+                    opt = gtsam.LevenbergMarquardtOptimizer(g, vals, p); r = opt.optimize()
             TM["solve"] = time.time() - t_win - sum(TM.values())
             if a.span <= 0 or os.environ.get("WBA_ERRS"):
                 print(f"  solve: error {e0:.4g} -> {opt.error():.4g} in {opt.iterations()} of {a.iters} iterations", flush=True)
@@ -1300,8 +1334,20 @@ while True:
             if EXT:
                 print("  camera rotation corrections (deg) per segment: " + " | ".join(
                     f"cam{c} " + " ".join(f"{np.degrees(np.linalg.norm(est_D[c, s].ypr())):.2f}" for s in range(EXT)) for c in (0, 1)), flush=True)
+                print("  same, as IMU<-camera rotations in the IMU frame (rotvec deg, compare calib .npy / gyro_cal_diag.py): " + " | ".join(
+                    f"cam{c} seg{s} " + str(np.round(np.degrees(Rot.from_matrix(gB[c].rotation().matrix() @ est_D[c, s].matrix() @ gB[c].rotation().matrix().T).as_rotvec()), 3).tolist())
+                    for c in (0, 1) for s in range(EXT)), flush=True)
         except RuntimeError as e:
             print(f"  window at {w_end - kt[0]:.0f}s failed: {e}", flush=True)
+            if "opt" in dir():
+                _dead_opts.append(opt)   # see the retry above: a failed optimizer must not be freed
+            if os.environ.get("WBA_DIAG"):   # diagnosis: which window keys no factor touches, and what touches the first keyframes
+                gk = {k_ for i_ in range(g.size()) for k_ in g.at(i_).keys()}
+                lone = [gtsam.DefaultKeyFormatter(k_) for k_ in vals.keys() if k_ not in gk]
+                print(f"  diag: k0 {k0} ks_var {ks_var[:3]}..{ks_var[-1]} ({len(ks_var)}) ks {ks[:3]}..{ks[-1]} ({len(ks)}) local {local_now} "
+                      f"keys without a factor {lone[:10]} ({len(lone)}) factors {g.size()} values {vals.size()}", flush=True)
+                for k_ in ks_var[:3]:
+                    print(f"  diag: X({k_}) factors " + str(sorted({type(g.at(i_)).__name__ for i_ in range(g.size()) if X(k_) in g.at(i_).keys()})), flush=True)
             r = None
             break
     for k in ks:
@@ -1361,6 +1407,9 @@ if a.gba:   # offline: the final output (.txt) gets one global BA over the whole
     if res_g is not None:
         gba_apply(res_g)
 res_full = global_ba(n - 1, full=True) if a.gba_full else None   # after the windows' states are final; they are not changed
+os.chdir(os.path.expanduser("~"))   # 12-02: an SSD drop revokes the cwd, and np.loadtxt below calls os.getcwd() (lost sequence_3_4 after 237 windows)
+while not os.path.isdir(os.path.dirname(a.out)):   # the SSD is away for some seconds during a drop: wait for it instead of losing the solve
+    time.sleep(5)
 np.savez(a.out + ".states.npz", t=kt, T=np.array([est_T[k] for k in range(n)]), v=np.array([est_v[k] for k in range(n)]),
          b=np.array([np.r_[est_b[k].accelerometer(), est_b[k].gyroscope()] for k in range(n)]),   # last window's states, for --init
          lc_k=np.array([e[:2] for e in lc_edges], int).reshape(-1, 2), lc_T=np.array([e[2] for e in lc_edges]).reshape(-1, 4, 4))   # loop edges (diagnosis)
