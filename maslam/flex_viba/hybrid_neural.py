@@ -106,13 +106,18 @@ def retrieve_megaloc_loops(
         return _load_rgb_tensor_np(img_paths[int(idx)], resize_wh=(322, 238), clahe_thr=45.0)
 
     embs = []
+    use_amp = (device.type == "cuda")
     with ThreadPoolExecutor(max_workers=threads) as pool, torch.inference_mode():
         for b0 in range(0, len(sample_imgs), batch_size):
             b1 = min(len(sample_imgs), b0 + batch_size)
             batch_np = np.stack(list(pool.map(_loader, sample_imgs[b0:b1])), axis=0)
             bt = torch.from_numpy(batch_np).to(device)
             bt = (bt - mean_im) / std_im
-            desc = model(bt)
+            if use_amp:
+                with torch.autocast(device_type="cuda", dtype=torch.float16):
+                    desc = model(bt)
+            else:
+                desc = model(bt)
             desc = F.normalize(desc.float(), dim=1).cpu().numpy()
             embs.append(desc)
 
@@ -338,7 +343,8 @@ def augment_tracks_hybrid_neural(
         flush=True,
     )
 
-    # 4. Sparse batched SuperPoint extraction ONLY on needed_imgs
+    # 4. Sparse batched SuperPoint extraction ONLY on needed_imgs (true B=16 batched CNN, handles variable-length dark frames!)
+    from lightglue.superpoint import simple_nms, top_k_keypoints, sample_descriptors
     t_sp = time.time()
     if device.type == "cpu":
         torch.set_num_threads(max(1, int(threads)))
@@ -346,7 +352,62 @@ def augment_tracks_hybrid_neural(
     sp_kp = {}
     sp_ds = {}
     img_wh = None
-    batch_sp = 16
+    batch_sp = 16 if device.type != "cpu" else 8
+    use_amp = (device.type == "cuda")
+
+    def _run_sp_batch(image):
+        """Exact SuperPoint.forward without final torch.stack so variable-length dark frames batch cleanly!"""
+        x = sp.relu(sp.conv1a(image))
+        x = sp.relu(sp.conv1b(x))
+        x = sp.pool(x)
+        x = sp.relu(sp.conv2a(x))
+        x = sp.relu(sp.conv2b(x))
+        x = sp.pool(x)
+        x = sp.relu(sp.conv3a(x))
+        x = sp.relu(sp.conv3b(x))
+        x = sp.pool(x)
+        x = sp.relu(sp.conv4a(x))
+        x = sp.relu(sp.conv4b(x))
+
+        cPa = sp.relu(sp.convPa(x))
+        scores = sp.convPb(cPa)
+        scores = F.softmax(scores, 1)[:, :-1]
+        b, _, h, w = scores.shape
+        scores = scores.permute(0, 2, 3, 1).reshape(b, h, w, 8, 8)
+        scores = scores.permute(0, 1, 3, 2, 4).reshape(b, h * 8, w * 8)
+        scores = simple_nms(scores, sp.conf.nms_radius)
+        if sp.conf.remove_borders:
+            pad = sp.conf.remove_borders
+            scores[:, :pad] = -1
+            scores[:, :, :pad] = -1
+            scores[:, -pad:] = -1
+            scores[:, :, -pad:] = -1
+
+        best_kp = torch.where(scores > sp.conf.detection_threshold)
+        sc_flat = scores[best_kp]
+        b_idx = best_kp[0]
+        yx_all = torch.stack(best_kp[1:3], dim=-1)
+
+        cDa = sp.relu(sp.convDa(x))
+        dense_desc = F.normalize(sp.convDb(cDa), p=2, dim=1)
+
+        out_kps, out_dsc = [], []
+        for i in range(b):
+            m = (b_idx == i)
+            k_i = yx_all[m]
+            s_i = sc_flat[m]
+            if sp.conf.max_num_keypoints is not None and len(k_i) > 0:
+                k_i, s_i = top_k_keypoints(k_i, s_i, sp.conf.max_num_keypoints)
+            k_i = torch.flip(k_i, [1]).float()
+            if len(k_i) >= 12:
+                d_i = sample_descriptors(k_i[None], dense_desc[i:i + 1], 8)[0].transpose(-1, -2).contiguous()
+                out_kps.append((k_i + sp.coords_offset).detach().float())
+                out_dsc.append(d_i.detach().float())
+            else:
+                out_kps.append(None)
+                out_dsc.append(None)
+        return out_kps, out_dsc
+
     with ThreadPoolExecutor(max_workers=threads) as pool, torch.inference_mode():
         for b0 in range(0, len(needed_imgs), batch_sp):
             b1 = min(len(needed_imgs), b0 + batch_sp)
@@ -362,22 +423,27 @@ def augment_tracks_hybrid_neural(
             if not v_arrs:
                 continue
             bt = torch.from_numpy(np.stack(v_arrs, axis=0)).to(device)
-            # Run B=1 per item because SuperPoint returns variable-length keypoints on dark frames
-            for j, idx in enumerate(v_ids):
-                out = sp({"image": bt[j:j + 1]})
-                kps = out["keypoints"][0].detach().float()
-                dsc = out["descriptors"][0].detach().float()
-                if len(kps) >= 12:
-                    sp_kp[idx] = kps.unsqueeze(0)   # keep GPU-resident (tiny VRAM!)
+            if use_amp:
+                with torch.autocast(device_type="cuda", dtype=torch.float16):
+                    kps_list, dsc_list = _run_sp_batch(bt)
+            else:
+                kps_list, dsc_list = _run_sp_batch(bt)
+            for idx, kps, dsc in zip(v_ids, kps_list, dsc_list):
+                if kps is not None:
+                    sp_kp[idx] = kps.unsqueeze(0)
                     sp_ds[idx] = dsc.unsqueeze(0)
     del sp
     if img_wh is None:
         return [], [], orig_counts
     print(f"[Hybrid-v4] Extracted SuperPoint on {len(sp_kp)}/{len(needed_imgs)} imgs in {time.time() - t_sp:.1f}s", flush=True)
 
-    # 5. LightGlue matching (GPU-resident B=1 with dynamic pruning & early exit)
+    # 5. LightGlue matching (B=1 preserves width point-pruning & per-pair early exit; CUDA uses FP16 mp=True!)
     t_lg = time.time()
-    matcher = LightGlue(features="superpoint", filter_threshold=0.15).eval().to(device)
+    matcher = LightGlue(
+        features="superpoint",
+        filter_threshold=0.15,
+        mp=(device.type == "cuda"),
+    ).eval().to(device)
     size_t = torch.tensor([[float(img_wh[0]), float(img_wh[1])]], dtype=torch.float32, device=device)
     sp_kp_cpu = {k: v[0].cpu().numpy().astype(np.float32) for k, v in sp_kp.items()}
 

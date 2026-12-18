@@ -4,13 +4,13 @@ Visual-inertial odometry, online stereo-flex/thermal/IMU calibration, and whole-
 
 ---
 
-## Latest: FlexVIO v5.0 – v5.3 (`maslam/flex_viba/`)
+## Latest: FlexVIO v5.0 – v5.4 (`maslam/flex_viba/`)
 
 Clean-room, cold-start whole-walk tri-camera visual-inertial bundle adjustment with hybrid neural place recognition, joint online sensor/thermal/stereo-flex calibration, and Newtonian moving-cabin visual decoupling. All pretrained weights used are Apache-2.0 / MIT / BSD; zero training-set priors or external localization sensors.
 
-- **Native C++17 Lie-Group Solver ([`flex_viba.cpp`](maslam/flex_viba/flex_viba.cpp)):** Analytical $SO(3) \times \mathbb{R}^3$ dual-IMU preintegration with exact $9 \times 9$ correlated Forster covariance + tri-camera (`FVBA0003`) visual + calibration Levenberg-Marquardt solver, per-landmark Schur complement, fixed-pattern CSC accumulation, 2-stage Pass 0a/0b calibration-freeze polish (`v5.3`), and SuiteSparse CHOLMOD / Apple Accelerate supernodal LDLT.
-- **Tri-Camera RGB Augmentation ([`augment_rgb.py`](maslam/flex_viba/augment_rgb.py)):** Adds Aria's forward `960×960` Fisheye624 RGB camera (`cam2`) with rolling-shutter gyro compensation (`+2.0 ms / +5.0 ms`), in-memory `cam0/cam1` RootSIFT reuse (`v5.3`), and a strict daytime luminance gate (`mean >= 55.0`, `>= 75%` bright KFs) that falls back cleanly to 2-camera `FVBA0002` in dim/night scenes.
-- **Hybrid Neural Place Recognition & Sparse Rescue ([`hybrid_neural.py`](maslam/flex_viba/hybrid_neural.py), [`place_rec_pgo.py`](maslam/flex_viba/place_rec_pgo.py)):** Preserves sub-pixel RootSIFT odometry while adding MegaLoc global retrieval + sparse SuperPoint/LightGlue verification, multi-step FB-KLT 3D loop anchoring, IMU gravity-tilt gating, exact Pairwise Consistency Maximization (PCM) maximum-clique selection, and GNC-Cauchy SE(3) PGO pre-alignment.
+- **Native C++17 Lie-Group Solver ([`flex_viba.cpp`](maslam/flex_viba/flex_viba.cpp)):** Analytical $SO(3) \times \mathbb{R}^3$ dual-IMU preintegration with exact $9 \times 9$ correlated Forster covariance + tri-camera (`FVBA0003`) visual + calibration Levenberg-Marquardt solver, per-landmark Schur complement, zero-heap-allocation fixed-size stack `Hlx` + O(1) `BlockSlotCache` CSC scatter + block-first `build_pattern` (`v5.4`, **2.64×–5.31× faster BA**, verified `--check_grad` `1e-7`–`1e-10`), and SuiteSparse CHOLMOD / Apple Accelerate supernodal LDLT.
+- **Tri-Camera RGB Augmentation ([`augment_rgb.py`](maslam/flex_viba/augment_rgb.py)):** Adds Aria's forward `960×960` Fisheye624 RGB camera (`cam2`) with rolling-shutter gyro compensation (`+2.0 ms / +5.0 ms`), in-memory `cam0/cam1` RootSIFT reuse (`v5.3`), fully vectorized batch triangulation + Fisheye624 reprojection (`v5.4`, **7.2× faster fusion/triangulation**), and a strict daytime luminance gate (`mean >= 55.0`, `>= 75%` bright KFs) that falls back cleanly to 2-camera `FVBA0002` in dim/night scenes.
+- **Hybrid Neural Place Recognition & Sparse Rescue ([`hybrid_neural.py`](maslam/flex_viba/hybrid_neural.py), [`place_rec_pgo.py`](maslam/flex_viba/place_rec_pgo.py)):** Preserves sub-pixel RootSIFT odometry while adding MegaLoc global retrieval + sparse batched SuperPoint / CUDA FP16 LightGlue verification (`v5.4`), multi-step FB-KLT 3D loop anchoring, IMU gravity-tilt gating, exact Pairwise Consistency Maximization (PCM) maximum-clique selection, and GNC-Cauchy SE(3) PGO pre-alignment.
 - **Newtonian Moving-Cabin Visual Decoupling (`v5.2`):** Bias-corrected visual-inertial impulse detection (`NI-CABIN`) + teleport-PGO detection isolate enclosed moving-vehicle segments (trams/trains), decoupling moving-cabin visual observations while keeping full $1.0\times$ calibrated dual-IMU inertial integration across the transit.
 
 ### Live LaMAria Public Leaderboard (`FlexVIO v5.2`, 63/63 Test Walks, 18 Dec 2026)
@@ -32,9 +32,17 @@ Clean-room, cold-start whole-walk tri-camera visual-inertial bundle adjustment w
 | `sequence_3_18` | Long 28-min (Day) | 82.69 | **88.43** | **+5.74 CP** (`scale 1.0005`) |
 | `sequence_4_10` | Low-Light (94% Dark) | 82.95 *(v3.4)* | **89.63** *(v4.1+)* | **+6.68 CP** (`R@1m 100.0%`) |
 
+### Verified `v5.4` Performance Benchmark (`R_12_10cp`, `16.9 min` walk, 4 CPU threads + MPS)
+
+| Config | KFs | `build_tracks` | `RGB-Aug` | `flex_viba` BA | Total Wall | `CP Score` | `med2D` | `Sim3 ATE` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `v5.3` Baseline (`3.3 Hz`) | 3,405 | 525.6 s | 261.7 s | 745.4 s | 1,534.5 s *(25.6m)* | 83.87 | 0.327 m | 0.4069 m |
+| **`v5.4` Fast BA** *(same `3.3 Hz` pkt)* | 3,405 | — | — | **281.9 s** *(2.64×)* | — | **83.86** | 0.327 m | 0.4072 m |
+| **`v5.4` Fast E2E** *(`kf_step=0.50, rot=25°`)* | 2,460 | **377.1 s** | **142.4 s** | **140.3 s** *(5.31×)* | **660.5 s** *(11.0m, 0.65× RT)* | **83.81** | **0.298 m** | **0.3993 m** |
+
 ```bash
 cd maslam/flex_viba && bash build.sh
-python run_flex_viba.py R_12_10cp --pkt_tag v52 --tag v52 --threads 8
+python run_flex_viba.py R_12_10cp --pkt_tag v54 --tag v54 --kf_step 0.50 --rot_kf_deg 25 --max_kfs 2800 --fisheye --hybrid_neural --threads 8
 ```
 
 ---

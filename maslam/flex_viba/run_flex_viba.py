@@ -143,6 +143,7 @@ def main():
     ap.add_argument("--out_dir", default="/Volumes/SSD/paper/lamaria_runs/flex_viba")
     ap.add_argument("--tag", default="v2")
     ap.add_argument("--kf_step", type=float, default=0.5)
+    ap.add_argument("--rot_kf_deg", type=float, default=15.0)
     ap.add_argument("--max_kfs", type=int, default=5000)
     ap.add_argument("--pkt_tag", default="", help="Optional packet suffix (e.g. v30 -> <seq>_v30.bin)")
     ap.add_argument("--nfeat", type=int, default=None, help="RootSIFT keypoints/img (default 800 fisheye, 1200 pinhole)")
@@ -181,7 +182,7 @@ def main():
         will_aug_rgb = (sd_dir is not None and (not args.no_rgb) and (sd_dir / "cam2" / "data.csv").is_file())
         slam_sift = build_tracks.build_packet(
             seq_dir, vio_tum, pkt,
-            kf_step=args.kf_step, max_kfs=args.max_kfs,
+            kf_step=args.kf_step, rot_kf_deg=args.rot_kf_deg, max_kfs=args.max_kfs,
             nfeat=nfeat, threads=args.threads,
             cache_dir=out_dir / "cache",
             save_cache=not args.no_cache,

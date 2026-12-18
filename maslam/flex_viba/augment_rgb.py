@@ -364,7 +364,7 @@ def augment_packet_with_rgb(
     for node in parent:
         tracks.setdefault(find(node), []).append(node)
 
-    # 8. Zero-Duplicate Fusion into existing landmarks + new forward-only cam2 tracks!
+    # 8. Zero-Duplicate Fusion into existing landmarks + new forward-only cam2 tracks (Fully Vectorized!)
     R_wb = Rot.from_quat(np.column_stack([kf_q[:, 1:], kf_q[:, 0]])).as_matrix()
     R_wc = [np.einsum("nij,jk->nik", R_wb, T_bc[c][:3, :3]) for c in range(3)]
     t_wc = [kf_p + np.einsum("nij,j->ni", R_wb, T_bc[c][:3, 3]) for c in range(3)]
@@ -373,14 +373,15 @@ def augment_packet_with_rgb(
         arr = exist_uv.get((kf, cid))
         if arr is None or len(arr) == 0:
             return -1, 1e9
-        d2 = (arr[:, 0] - uv[0])**2 + (arr[:, 1] - uv[1])**2
+        dx = arr[:, 0] - uv[0]
+        dy = arr[:, 1] - uv[1]
+        d2 = dx * dx + dy * dy
         bi = int(np.argmin(d2))
         return int(exist_lm[(kf, cid)][bi]), float(np.sqrt(d2[bi]))
 
-    fused_c2_obs = []   # (kf, 2, existing_lm_id, u, v, w)
-    new_cand_tracks = [] # (score, X, valid_obs) — ZERO duplicate cam0/cam1!
-    n_fused_tracks = 0
-    kf_rgb_cnt = np.zeros(N, dtype=np.int32)
+    # 8a. Partition tracks into (i) fused-to-existing candidates and (ii) new-landmark candidates
+    fuse_kfs, fuse_lms, fuse_pids = [], [], []
+    new_track_obs = []   # list of obs_list = [((kf, cid), pid), ...]
 
     for nodes in tracks.values():
         seen = {}
@@ -391,11 +392,11 @@ def augment_packet_with_rgb(
         if not c2_items:
             continue
 
-        # Check if any linked cam0/cam1 observation in this track matches an EXISTING obs_in landmark!
         lm_votes = {}
         unmatched_01 = []
         for (kf, cid), pid in seen.items():
-            if cid == 2: continue
+            if cid == 2:
+                continue
             uv = pts_c[(kf, cid)][pid]
             lm_id, dpx = _lookup_existing_lm(kf, cid, uv)
             if dpx <= 1.5 and lm_id >= 0:
@@ -404,29 +405,15 @@ def augment_packet_with_rgb(
                 unmatched_01.append((kf, cid, pid))
 
         if lm_votes:
-            # Attach ONLY cam2 observations directly onto the winning existing landmark!
             best_lm = max(lm_votes.items(), key=lambda kv: kv[1])[0]
-            X_ex = pts_in[best_lm]
-            added_here = 0
             for kf, pid in c2_items:
-                if (kf, best_lm) in exist_kf_lm_has_c2:
-                    continue
-                Xc = R_wc[2][kf].T @ (X_ex - t_wc[2][kf])
-                z = float(Xc[2]); dist = float(np.linalg.norm(Xc))
-                if z < 0.20 or dist < 0.25 or dist > 220.0: continue
-                if np.arctan2(np.hypot(Xc[0], Xc[1]), z) > 1.45: continue
-                uv_p = project_fe624(K_all[2], dist_all[2], Xc[None, :])[0]
-                uv_o = pts_c[(kf, 2)][pid]
-                if float(np.hypot(uv_p[0] - uv_o[0], uv_p[1] - uv_o[1])) <= 3.5:
-                    fused_c2_obs.append((float(kf), 2.0, float(best_lm), float(uv_o[0]), float(uv_o[1]), float(cam2_weight)))
+                if (kf, best_lm) not in exist_kf_lm_has_c2:
                     exist_kf_lm_has_c2.add((kf, best_lm))
-                    kf_rgb_cnt[kf] += 1
-                    added_here += 1
-            if added_here > 0:
-                n_fused_tracks += 1
+                    fuse_kfs.append(kf)
+                    fuse_lms.append(best_lm)
+                    fuse_pids.append(pid)
             continue
 
-        # Otherwise: brand-new forward landmark (pure cam2 + genuinely unmatched cam1 stereo, ZERO duplicates!)
         obs_list = [((kf, 2), pid) for kf, pid in c2_items] + [((kf, cid), pid) for kf, cid, pid in unmatched_01 if cid == 1]
         if len(obs_list) < 2:
             continue
@@ -434,36 +421,162 @@ def augment_packet_with_rgb(
         if len(obs_list) > 18:
             idxs = np.linspace(0, len(obs_list) - 1, 18).round().astype(int)
             obs_list = [obs_list[j] for j in idxs]
+        new_track_obs.append(obs_list)
 
-        Rs = np.asarray([R_wc[cid][kf] for (kf, cid), _ in obs_list], dtype=np.float64)
-        ts = np.asarray([t_wc[cid][kf] for (kf, cid), _ in obs_list], dtype=np.float64)
-        rs = np.asarray([rays_c[(kf, cid)][pid] for (kf, cid), pid in obs_list], dtype=np.float64)
-        X = build_tracks.triangulate_track_ls(Rs, ts, rs)
-        if X is None or not np.all(np.isfinite(X)): continue
+    # 8b. Vectorized batch projection for ALL fused cam2 observations
+    fused_c2_obs = []
+    kf_rgb_cnt = np.zeros(N, dtype=np.int32)
+    fused_lm_set = set()
+    if fuse_kfs:
+        fk = np.asarray(fuse_kfs, dtype=np.int32)
+        fl = np.asarray(fuse_lms, dtype=np.int32)
+        fp = np.asarray(fuse_pids, dtype=np.int32)
+        X_ex = pts_in[fl]
+        dX = X_ex - t_wc[2][fk]
+        Xc = np.einsum("nji,nj->ni", R_wc[2][fk], dX)
+        z = Xc[:, 2]
+        dist = np.linalg.norm(Xc, axis=1)
+        th = np.arctan2(np.hypot(Xc[:, 0], Xc[:, 1]), np.maximum(z, 1e-9))
+        ok_g = (z >= 0.20) & (dist >= 0.25) & (dist <= 220.0) & (th <= 1.45)
+        ok_idx = np.nonzero(ok_g)[0]
+        if len(ok_idx) > 0:
+            uv_p = project_fe624(K_all[2], dist_all[2], Xc[ok_idx])
+            uv_o = np.asarray([pts_c[(int(fk[m]), 2)][int(fp[m])] for m in ok_idx], dtype=np.float64)
+            err = np.hypot(uv_p[:, 0] - uv_o[:, 0], uv_p[:, 1] - uv_o[:, 1])
+            keep = np.nonzero(err <= 3.5)[0]
+            w_c2 = float(cam2_weight)
+            for j in keep:
+                m = int(ok_idx[j])
+                k_i = int(fk[m]); lm_i = int(fl[m])
+                fused_c2_obs.append((float(k_i), 2.0, float(lm_i), float(uv_o[j, 0]), float(uv_o[j, 1]), w_c2))
+                kf_rgb_cnt[k_i] += 1
+                fused_lm_set.add(lm_i)
+    n_fused_tracks = len(fused_lm_set)
 
-        dirs_w = []
-        valid_obs = []
-        for (kf, cid), pid in obs_list:
-            Xc = R_wc[cid][kf].T @ (X - t_wc[cid][kf])
-            z = float(Xc[2]); dist = float(np.linalg.norm(Xc))
-            if z < 0.20 or dist < 0.25 or dist > 220.0: continue
-            if np.arctan2(np.hypot(Xc[0], Xc[1]), z) > 1.45: continue
-            uv_p = project_fe624(K_all[cid], dist_all[cid], Xc[None, :])[0]
-            uv_o = pts_c[(kf, cid)][pid]
-            err = float(np.hypot(uv_p[0] - uv_o[0], uv_p[1] - uv_o[1]))
-            if err <= (3.2 if cid == 2 else 2.5):
-                w_o = float(cam2_weight) if cid == 2 else 1.0
-                valid_obs.append((kf, cid, float(uv_o[0]), float(uv_o[1]), w_o))
-                dw = X - t_wc[cid][kf]
-                dirs_w.append(dw / max(dist, 1e-9))
+    # 8c. Vectorized batch triangulation + batch projection for ALL new forward landmarks!
+    new_cand_tracks = []
+    if new_track_obs:
+        n_tr = len(new_track_obs)
+        tr_lens = np.asarray([len(ol) for ol in new_track_obs], dtype=np.int32)
+        tr_starts = np.zeros(n_tr, dtype=np.int32)
+        if n_tr > 1:
+            np.cumsum(tr_lens[:-1], out=tr_starts[1:])
+        tot_o = int(tr_lens.sum())
 
-        n_c2 = sum(1 for r in valid_obs if r[1] == 2)
-        if n_c2 < 1 or len(valid_obs) < 2: continue
-        dw_arr = np.array(dirs_w)
-        if float(np.min(dw_arr @ dw_arr.T)) > np.cos(np.radians(0.45)): continue
-        has_st = len({r[1] for r in valid_obs}) >= 2
-        score = len(valid_obs) + (4.0 if has_st else 0.0) + 0.5 * n_c2
-        new_cand_tracks.append((score, X, valid_obs))
+        o_kf = np.empty(tot_o, dtype=np.int32)
+        o_cid = np.empty(tot_o, dtype=np.int32)
+        o_uv = np.empty((tot_o, 2), dtype=np.float64)
+        o_ray = np.empty((tot_o, 3), dtype=np.float64)
+        o_tr = np.repeat(np.arange(n_tr, dtype=np.int32), tr_lens)
+        pos = 0
+        for ol in new_track_obs:
+            for (kf, cid), pid in ol:
+                o_kf[pos] = kf
+                o_cid[pos] = cid
+                o_uv[pos] = pts_c[(kf, cid)][pid]
+                o_ray[pos] = rays_c[(kf, cid)][pid]
+                pos += 1
+
+        # World origins and unit ray directions for every observation in one vectorized pass
+        origins = np.empty((tot_o, 3), dtype=np.float64)
+        dirs = np.empty((tot_o, 3), dtype=np.float64)
+        for cid in (1, 2):
+            m = (o_cid == cid)
+            if np.any(m):
+                kfs_m = o_kf[m]
+                origins[m] = t_wc[cid][kfs_m]
+                d_m = np.einsum("nij,nj->ni", R_wc[cid][kfs_m], o_ray[m])
+                d_m /= np.maximum(np.linalg.norm(d_m, axis=1, keepdims=True), 1e-12)
+                dirs[m] = d_m
+
+        # Batched 3x3 least-squares triangulation: A_t = M*I - sum(d d^T), b_t = sum(o - d*(d.o))
+        ddT = dirs[:, :, None] * dirs[:, None, :]
+        dot_do = np.sum(dirs * origins, axis=1)
+        b_o = origins - dirs * dot_do[:, None]
+
+        sum_ddT = np.add.reduceat(ddT, tr_starts, axis=0)
+        b_tr = np.add.reduceat(b_o, tr_starts, axis=0)
+        A_tr = tr_lens[:, None, None].astype(np.float64) * np.eye(3, dtype=np.float64)[None, :, :] - sum_ddT
+
+        # Batched conditioning check & 3x3 solve
+        evals = np.linalg.eigvalsh(A_tr)
+        good_tr = (evals[:, 0] >= 1e-5 * np.maximum(evals[:, 2], 1e-9)) & np.all(np.isfinite(A_tr.reshape(n_tr, 9)), axis=1)
+        X_tr = np.zeros((n_tr, 3), dtype=np.float64)
+        gt_idx = np.nonzero(good_tr)[0]
+        if len(gt_idx) > 0:
+            try:
+                X_sol = np.linalg.solve(A_tr[gt_idx], b_tr[gt_idx, :, None])[:, :, 0]
+                fin = np.all(np.isfinite(X_sol), axis=1)
+                X_tr[gt_idx[fin]] = X_sol[fin]
+                good_tr[gt_idx[~fin]] = False
+            except np.linalg.LinAlgError:
+                for ti in gt_idx:
+                    try:
+                        xs = np.linalg.solve(A_tr[ti], b_tr[ti])
+                        if np.all(np.isfinite(xs)):
+                            X_tr[ti] = xs
+                        else:
+                            good_tr[ti] = False
+                    except np.linalg.LinAlgError:
+                        good_tr[ti] = False
+
+        # Batched projection & reprojection error across ALL observations of valid tracks
+        o_valid = good_tr[o_tr]
+        dX_all = np.zeros((tot_o, 3), dtype=np.float64)
+        Xc_all = np.zeros((tot_o, 3), dtype=np.float64)
+        err_all = np.full(tot_o, 1e9, dtype=np.float64)
+        dist_all_o = np.ones(tot_o, dtype=np.float64)
+        ok_o = np.zeros(tot_o, dtype=bool)
+        for cid in (1, 2):
+            m = o_valid & (o_cid == cid)
+            m_idx = np.nonzero(m)[0]
+            if len(m_idx) == 0:
+                continue
+            kfs_m = o_kf[m_idx]
+            dX_m = X_tr[o_tr[m_idx]] - t_wc[cid][kfs_m]
+            Xc_m = np.einsum("nji,nj->ni", R_wc[cid][kfs_m], dX_m)
+            z_m = Xc_m[:, 2]
+            dist_m = np.linalg.norm(Xc_m, axis=1)
+            th_m = np.arctan2(np.hypot(Xc_m[:, 0], Xc_m[:, 1]), np.maximum(z_m, 1e-9))
+            g_m = (z_m >= 0.20) & (dist_m >= 0.25) & (dist_m <= 220.0) & (th_m <= 1.45)
+            gm_sub = np.nonzero(g_m)[0]
+            if len(gm_sub) == 0:
+                continue
+            sel_idx = m_idx[gm_sub]
+            uv_p = project_fe624(K_all[cid], dist_all[cid], Xc_m[gm_sub])
+            e_m = np.hypot(uv_p[:, 0] - o_uv[sel_idx, 0], uv_p[:, 1] - o_uv[sel_idx, 1])
+            thr = 3.2 if cid == 2 else 2.5
+            pass_m = e_m <= thr
+            pass_idx = sel_idx[pass_m]
+            ok_o[pass_idx] = True
+            dX_all[pass_idx] = dX_m[gm_sub[pass_m]]
+            dist_all_o[pass_idx] = dist_m[gm_sub[pass_m]]
+
+        # Gather valid tracks with parallax >= 0.45 deg
+        cos_min_par = float(np.cos(np.radians(0.45)))
+        w_c2 = float(cam2_weight)
+        dw_unit = dX_all / np.maximum(dist_all_o[:, None], 1e-9)
+        for ti in gt_idx:
+            s0 = int(tr_starts[ti])
+            s1 = s0 + int(tr_lens[ti])
+            loc = np.nonzero(ok_o[s0:s1])[0]
+            if len(loc) < 2:
+                continue
+            gidx = s0 + loc
+            cids_t = o_cid[gidx]
+            n_c2 = int(np.sum(cids_t == 2))
+            if n_c2 < 1:
+                continue
+            dw_t = dw_unit[gidx]
+            if float(np.min(dw_t @ dw_t.T)) > cos_min_par:
+                continue
+            has_st = (n_c2 < len(gidx))
+            vobs = [
+                (int(o_kf[q]), int(o_cid[q]), float(o_uv[q, 0]), float(o_uv[q, 1]), w_c2 if o_cid[q] == 2 else 1.0)
+                for q in gidx
+            ]
+            score = len(vobs) + (4.0 if has_st else 0.0) + 0.5 * n_c2
+            new_cand_tracks.append((score, X_tr[ti], vobs))
 
     # Budget new forward tracks cleanly on top of fused cam2 observations
     new_cand_tracks.sort(key=lambda x: -x[0])
