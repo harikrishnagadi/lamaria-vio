@@ -178,7 +178,8 @@ def main():
     nfeat = args.nfeat if args.nfeat is not None else (1000 if args.fisheye else 1200)
     pkt = out_dir / f"{args.seq}{('_' + args.pkt_tag) if args.pkt_tag else ''}.bin"
     if args.rebuild_packet or not pkt.is_file():
-        build_tracks.build_packet(
+        will_aug_rgb = (sd_dir is not None and (not args.no_rgb) and (sd_dir / "cam2" / "data.csv").is_file())
+        slam_sift = build_tracks.build_packet(
             seq_dir, vio_tum, pkt,
             kf_step=args.kf_step, max_kfs=args.max_kfs,
             nfeat=nfeat, threads=args.threads,
@@ -190,14 +191,17 @@ def main():
             enable_covis=args.covis,
             hybrid_neural=args.hybrid_neural,
             neural_device=args.neural_device,
+            return_slam_sift=will_aug_rgb,
         )
-        # FlexVIO v5.0: Auto-upgrade FVBA0002 -> FVBA0003 with forward 110-deg camera-rgb (cam2) when available
-        if sd_dir is not None and (not args.no_rgb) and (sd_dir / "cam2" / "data.csv").is_file():
+        # FlexVIO v5.0+: Auto-upgrade FVBA0002 -> FVBA0003 with forward 110-deg camera-rgb (cam2) when available
+        if will_aug_rgb:
             augment_rgb.augment_packet_with_rgb(
                 pkt, sd_dir, pkt,
                 max_rgb_obs_per_kf=args.max_rgb_obs,
                 threads=args.threads,
+                precomputed_slam=slam_sift,
             )
+            del slam_sift
 
     use_dual_imu = args.dual_imu or (args.fisheye and not args.no_dual_imu)
     imu1_root = args.sd_root if args.fisheye else args.imu1_root

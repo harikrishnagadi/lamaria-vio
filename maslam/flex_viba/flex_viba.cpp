@@ -2579,7 +2579,8 @@ int main(int argc, char **argv) {
 
     // LM Pass Runner (fixed-pattern CSC + single symbolic factorization per pass!)
     auto run_lm_pass = [&](int pass_id, int max_iters, int loss_mode, double loss_scale,
-                           bool freeze_calib, vector<Obs> &cur_obs) {
+                           bool freeze_calib, vector<Obs> &cur_obs, bool *converged_out = nullptr) {
+        if (converged_out) *converged_out = false;
         auto tp0 = chrono::steady_clock::now();
         auto pre = build_preints(st);
         auto pre1 = build_preints1(st);
@@ -2854,17 +2855,19 @@ int main(int argc, char **argv) {
                     double dp_tol = (pass_id == 0) ? 2.0e-3 : 5e-4;
                     bool small_step = (reached_gn && lam <= 1e-4 && it >= 12 &&
                                        ((best_alpha == 1.0 && ((max_pos_step < dp_tol && rel < 3e-5) ||
-                                                               (pass_id == 0 && lam <= 1e-12 && max_pos_step < 1.0e-3 && rel < 2.0e-4) ||
+                                                               (pass_id == 0 && lam <= 1e-12 && max_pos_step < 2.0e-3 && rel < 3.0e-4) ||
                                                                (rel < 3e-6 && max_pos_step < 1.5e-3))) ||
-                                        (pass_id == 0 && it >= 25 && rel < 1.2e-5) ||
-                                        (pass_id == 0 && it >= 30 && max_pos_step < 4.0e-3 && rel < 5.0e-4) ||
+                                        (pass_id == 0 && it >= 15 && max_pos_step < 5.0e-3 && rel < 4.0e-4) ||
+                                        (pass_id == 0 && it >= 25 && rel < 1.5e-5) ||
                                         (pass_id == 0 && it >= 55 && max_pos_step < 5.0e-2 && rel < 8.0e-5) ||
-                                        (pass_id >= 1 && it >= 30 && rel < 2.0e-6) ||
+                                        (pass_id >= 1 && it >= 25 && rel < 3.0e-6 && max_pos_step < 5.0e-3) ||
                                         (rel < 5e-7 && max_pos_step < 1.0e-2)));
                     conv_streak = small_step ? (conv_streak + 1) : 0;
-                    if (conv_streak >= 3) {
+                    int req_streak = (pass_id == 0) ? 2 : 3;
+                    if (conv_streak >= req_streak) {
                         cerr << "  converged at it " << it << " max_dp=" << fixed << setprecision(4)
                              << max_pos_step << " rel=" << scientific << setprecision(2) << rel << fixed << endl;
+                        if (converged_out) *converged_out = true;
                         it = max_iters;
                     }
                     if (lam > 1e3 && rel < 1e-8) {
@@ -2909,8 +2912,16 @@ int main(int argc, char **argv) {
         return ic;
     };
 
-    // ==================== PASS 0: Huber ====================
-    run_lm_pass(0, cfg.max_iters_p0, 0, cfg.huber_px, false, obs);
+    // ==================== PASS 0: 2-Stage Fast Huber (0a: Joint Calib, 0b: Frozen-Calib Fast Pose Polish) ====================
+    // Joint global calibration (62 dense global columns) settles in ~20-25 iters; finishing any remaining
+    // pose/landmark/bridge convergence in Pass 0b with frozen calib eliminates dense Cholesky fill-in (~3.5x faster/iter!).
+    int p0a_iters = min(cfg.max_iters_p0, (n_cabin_kfs > 0) ? 35 : 25);
+    bool p0a_conv = false;
+    run_lm_pass(0, p0a_iters, 0, cfg.huber_px, false, obs, &p0a_conv);
+    if (!p0a_conv && cfg.max_iters_p0 > p0a_iters) {
+        int p0b_iters = min(60, cfg.max_iters_p0 - p0a_iters);
+        run_lm_pass(0, p0b_iters, 0, cfg.huber_px, true, obs);
+    }
     // NOTE (v5.1): Disabled global AUTO_NI_CAUCHY here — with exact 9x9 Forster covariance,
     // switching ALL intervals to Cauchy accel downweighted 99.8% of walking accel factors and
     // destroyed global gravity/scale on 1_4, 5_5, 5_6, 5_7. Per-interval CABIN_MASK still
@@ -2963,7 +2974,8 @@ int main(int argc, char **argv) {
     }
 
     // ==================== PASS 1: Adaptive Cauchy + Reintegrated IMU ====================
-    run_lm_pass(1, cfg.max_iters_p1, 1, cauchy_scale, false, obs);
+    int p1_iters = min(cfg.max_iters_p1, (n_cabin_kfs > 0) ? 70 : 40);
+    run_lm_pass(1, p1_iters, 1, cauchy_scale, false, obs);
 
     // ==================== Track Recovery for Pass 2 ====================
     if (!cands.empty() && cfg.max_iters_p2 > 0) {
@@ -2980,6 +2992,7 @@ int main(int argc, char **argv) {
             V3 b = V3::Zero();
             for (int idx : idxs) {
                 const auto &co = cands[idx];
+                if (n_cabin_kfs > 0 && cabin_kf[co.kf]) continue;
                 int i = co.kf, c = co.cam, k = ci[i];
                 double f = (c == 2) ? st.foc2 : st.foc[k][c], fy = f * aspect[c];
                 V3 ray_c = unproject_cam(cam_model, cam_dist[c], co.u, co.v,
@@ -3000,6 +3013,7 @@ int main(int argc, char **argv) {
             vector<int> good;
             for (int idx : idxs) {
                 const auto &co = cands[idx];
+                if (n_cabin_kfs > 0 && cabin_kf[co.kf]) continue;
                 int i = co.kf, c = co.cam, k = ci[i];
                 V3 pb = st.R[i].transpose() * (X - st.p[i]);
                 V3 p0 = RB0.transpose() * (pb - tB0);

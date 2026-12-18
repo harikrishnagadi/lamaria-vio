@@ -554,7 +554,8 @@ def build_packet(seq_dir, vio_tum, out_packet, *, kf_step=0.5, max_kfs=5000,
                  rot_kf_deg=15.0, lucky_window=2, klt_bridge_thresh=10,
                  save_cache=True, use_mp=True, sd_dir=None, enable_vlad_pgo=True,
                  enable_covis=False, hybrid_neural=False, neural_device="auto",
-                 fisheye_max_kfs_per_track=18, fisheye_obs_budget=480):
+                 fisheye_max_kfs_per_track=18, fisheye_obs_budget=480,
+                 return_slam_sift=False):
     t_start = time.time()
     seq_dir = Path(seq_dir)
     seq = seq_dir.name
@@ -1503,6 +1504,13 @@ def build_packet(seq_dir, vio_tum, out_packet, *, kf_step=0.5, max_kfs=5000,
         vio_q_xyzw=r_vio.as_quat(),
     )
     print(f"[{seq}] Wrote packet {out_packet} ({out_packet.stat().st_size / 1e6:.1f} MB) in {time.time() - t_start:.1f}s", flush=True)
+    if return_slam_sift:
+        # Return original RootSIFT keypoints, descriptors & unit rays so augment_rgb.py
+        # can reuse them in-memory without re-extracting 2*N cam0/cam1 images!
+        sift_pts = [pts_list[i][:len(desc_list[i])] for i in range(2 * N)]
+        sift_rays = [rays_list[i][:len(desc_list[i])] for i in range(2 * N)]
+        return (sift_pts, desc_list, sift_rays)
+    return None
 
 
 if __name__ == "__main__":
