@@ -552,7 +552,9 @@ def build_packet(seq_dir, vio_tum, out_packet, *, kf_step=0.5, max_kfs=5000,
                  lags=(1, 2, 4, 8, 16, 32, 64), min_obs=3, max_reproj=8.0,
                  loop_radius=25.0, loop_min_dt=25.0,
                  rot_kf_deg=15.0, lucky_window=2, klt_bridge_thresh=10,
-                 save_cache=True, use_mp=True, sd_dir=None, enable_vlad_pgo=True):
+                 save_cache=True, use_mp=True, sd_dir=None, enable_vlad_pgo=True,
+                 enable_covis=False, hybrid_neural=False, neural_device="auto",
+                 fisheye_max_kfs_per_track=18, fisheye_obs_budget=480):
     t_start = time.time()
     seq_dir = Path(seq_dir)
     seq = seq_dir.name
@@ -680,8 +682,25 @@ def build_packet(seq_dir, vio_tum, out_packet, *, kf_step=0.5, max_kfs=5000,
         if len(nom) <= max_kfs or rot_mult >= 1e5:
             break
 
+    # Check if 10 Hz hardware-synced cam2 (camera-rgb) is available -> prefer RGB-synced KFs (100% RGB coverage!)
+    rgb_synced_pos = None
+    if sd_path is not None and (sd_path / "cam2" / "data.csv").is_file():
+        try:
+            r2 = np.loadtxt(sd_path / "cam2" / "data.csv", delimiter=",", dtype=str)
+            if r2.ndim == 2 and len(r2) > 10:
+                t2_all = r2[:, 0].astype(np.float64) * 1e-9
+                tv = t0_all[v_idx]
+                j2 = np.clip(np.searchsorted(t2_all, tv), 0, len(t2_all) - 1)
+                j2 = np.where((j2 > 0) & (np.abs(t2_all[j2 - 1] - tv) < np.abs(t2_all[j2] - tv)), j2 - 1, j2)
+                rgb_synced_pos = (np.abs(t2_all[j2] - tv) <= 0.004)
+                if int(rgb_synced_pos.sum()) < 20:
+                    rgb_synced_pos = None
+        except Exception:
+            rgb_synced_pos = None
+
     # Gyro-gated "lucky-frame" refinement (+-lucky_window frames in 20 Hz stream)
     # Picks sharpest / lowest-shake frame around each nominal trigger to defeat motion blur.
+    # When 10 Hz cam2 (camera-rgb) is present, restricts candidate pool to RGB-synced frames so ~100% of KFs have RGB!
     if lucky_window > 0 and len(nom) > 2:
         cand_positions = set()
         for k in range(1, len(nom) - 1):
@@ -689,7 +708,11 @@ def build_packet(seq_dir, vio_tum, out_packet, *, kf_step=0.5, max_kfs=5000,
             lo = max(nom[k - 1] + 2, c0 - lucky_window)
             hi = min(nom[k + 1] - 2, c0 + lucky_window)
             for p in range(lo, hi + 1):
-                cand_positions.add(p)
+                if rgb_synced_pos is None or rgb_synced_pos[p]:
+                    cand_positions.add(p)
+            if rgb_synced_pos is not None and not any(rgb_synced_pos[p] for p in range(lo, hi + 1)):
+                for p in range(lo, hi + 1):
+                    cand_positions.add(p)
 
         def score_lap(pos):
             im = cv2.imread(str(base_cam0 / fn0_all[v_idx[pos]]), cv2.IMREAD_GRAYSCALE)
@@ -702,7 +725,10 @@ def build_packet(seq_dir, vio_tum, out_packet, *, kf_step=0.5, max_kfs=5000,
         with ThreadPoolExecutor(max_workers=threads) as pool:
             lap_scores = dict(pool.map(score_lap, sorted(cand_positions)))
 
-        refined = [nom[0]]
+        first_p = nom[0]
+        if rgb_synced_pos is not None and not rgb_synced_pos[first_p] and first_p + 1 < len(v_idx) and rgb_synced_pos[first_p + 1]:
+            first_p = first_p + 1
+        refined = [first_p]
         n_shifted = 0
         for k in range(1, len(nom) - 1):
             c0 = nom[k]
@@ -711,17 +737,24 @@ def build_packet(seq_dir, vio_tum, out_packet, *, kf_step=0.5, max_kfs=5000,
             if hi < lo:
                 refined.append(c0)
                 continue
-            best_p = max(range(lo, hi + 1), key=lambda p: lap_scores.get(p, -1.0))
+            pool_p = [p for p in range(lo, hi + 1) if (rgb_synced_pos is None or rgb_synced_pos[p])]
+            if not pool_p:
+                pool_p = list(range(lo, hi + 1))
+            best_p = max(pool_p, key=lambda p: lap_scores.get(p, -1.0))
             if best_p != c0:
                 n_shifted += 1
             refined.append(best_p)
-        refined.append(nom[-1])
+        last_p = nom[-1]
+        if rgb_synced_pos is not None and not rgb_synced_pos[last_p] and last_p - 1 > refined[-1] and rgb_synced_pos[last_p - 1]:
+            last_p = last_p - 1
+        refined.append(last_p)
         w_before = float(np.median(frame_w[nom]))
         w_after = float(np.median(frame_w[refined]))
         sel_pos = np.array(refined, dtype=np.int64)
+        rgb_str = f", rgb_synced={int(rgb_synced_pos[sel_pos].sum())}/{len(sel_pos)}" if rgb_synced_pos is not None else ""
         print(
             f"[{seq}] Lucky-frame KFs: {len(sel_pos)} (shifted {n_shifted}, "
-            f"med |w| {w_before:.2f}->{w_after:.2f} rad/s, dt_med={np.median(np.diff(t0_all[v_idx[sel_pos]])):.3f}s)",
+            f"med |w| {w_before:.2f}->{w_after:.2f} rad/s, dt_med={np.median(np.diff(t0_all[v_idx[sel_pos]])):.3f}s{rgb_str})",
             flush=True,
         )
     else:
@@ -753,6 +786,11 @@ def build_packet(seq_dir, vio_tum, out_packet, *, kf_step=0.5, max_kfs=5000,
     print(f"[{seq}] Keyframes: {N} (duration={duration:.1f}s, med_dt={np.median(np.diff(kf_t)):.3f}s)", flush=True)
 
     # 3. Extract or load cached RootSIFT features (with AGC+CLAHE low-light enhancement)
+    img_paths = [None] * (2 * N)
+    for i in range(N):
+        img_paths[2 * i] = base_cam0 / kf_fn0[i]
+        img_paths[2 * i + 1] = base_cam1 / kf_fn1[i]
+
     cdir = Path(cache_dir) if cache_dir else Path(out_packet).parent
     cm_tag = "_fish" if cam_model == 1 else ""
     feat_cache = cdir / f"{seq}_rsift23{cm_tag}_N{N}_f{nfeat}_c{contrast}.npz"
@@ -882,6 +920,44 @@ def build_packet(seq_dir, vio_tum, out_packet, *, kf_step=0.5, max_kfs=5000,
     min_loop_path = 40.0
 
     tree = cKDTree(kf_p)
+
+    # Local-map covisibility track extension (v4.0): links head glances (dt = 3..40 s, < 6 m,
+    # < 55 deg across all 4 stereo camera combos) into longer multi-view tracks.
+    n_covis_pairs = 0
+    if enable_covis:
+        lag_set = set(lags)
+        covis_seen = set()
+        cos_covis = float(np.cos(np.deg2rad(55.0)))
+        for i in range(4, N, 2):
+            near_c = tree.query_ball_point(kf_p[i], 6.0)
+            near_c = [
+                j for j in near_c
+                if j < i - 3 and (i - j) not in lag_set and 3.0 <= (kf_t[i] - kf_t[j]) <= 40.0
+            ]
+            near_c.sort(key=lambda j: float(np.linalg.norm(kf_p[i] - kf_p[j])))
+            picked = []
+            for j in near_c:
+                if any(abs(kf_t[j] - kf_t[p_]) < 4.0 for p_ in picked):
+                    continue
+                added_j = False
+                for c1 in (0, 1):
+                    for c2 in (0, 1):
+                        k1_c, k2_c = 2 * j + c1, 2 * i + c2
+                        if (k1_c, k2_c) in covis_seen:
+                            continue
+                        cos_a = (float(np.einsum("ij,ij->", cam_R[k1_c], cam_R[k2_c])) - 1.0) * 0.5
+                        if cos_a > cos_covis:
+                            covis_seen.add((k1_c, k2_c))
+                            pairs.append((80.0, k1_c, k2_c, 0))
+                            n_covis_pairs += 1
+                            added_j = True
+                if added_j:
+                    picked.append(j)
+                if len(picked) >= 2:
+                    break
+        if n_covis_pairs > 0:
+            print(f"[{seq}] [Covis-v4] Added {n_covis_pairs} local covisibility pairs (3..40s, <6m, <55deg)", flush=True)
+
     loop_pairs_set = set()
     for i in range(0, N, 2):
         near = tree.query_ball_point(kf_p[i], loop_radius)
@@ -968,12 +1044,42 @@ def build_packet(seq_dir, vio_tum, out_packet, *, kf_step=0.5, max_kfs=5000,
         flush=True,
     )
 
-    # 4a. Metric PnP + Gravity-Tilt Verification & Robust SE(3) Pose-Graph Pre-Alignment
-    # Strips false loop matches BEFORE union-find and snaps long-range (>25 m drift) loops into
-    # global alignment BEFORE triangulation so VI-BA starts inside the global basin.
+    # 4.0 Optional Hybrid Neural Augmentation (v4.0: MegaLoc + sparse SuperPoint/LightGlue ONLY on
+    #     missed global loops and dark/starved adjacent/stereo pairs; preserves 0.32 px RootSIFT!)
+    orig_sift_counts = [len(p) for p in pts_list]
+    if hybrid_neural:
+        import hybrid_neural as _hn
+        extra_loops, extra_odom, _ = _hn.augment_tracks_hybrid_neural(
+            img_paths, kf_t, cum_dist, pts_list, rays_list, results,
+            K_inv, E01, float(K[0, 0]), cam_model, cam_params_full,
+            cam_R=cam_R, cam_t=cam_t,
+            loop_min_dt=loop_min_dt, min_loop_path=min_loop_path,
+            device=neural_device, threads=threads,
+        )
+        if extra_odom:
+            results = results + extra_odom
+        if extra_loops:
+            results = results + extra_loops
+            n_loop_p += len(extra_loops)
+    neural_end_counts = [len(p) for p in pts_list]
+
+    # 4a. Non-Inertial Cabin-Motion Detection + Metric PnP / PCM Max-Clique / GNC SE(3) PGO
+    # Detects sustained moving-vehicle cabin traps even when VIO tracks cabin walls (v_vio ~ 0),
+    # strips false/cabin loops BEFORE union-find, and pre-aligns long-range loops before triangulation.
+    cum_ni, cabin_mask, ni_episodes = place_rec_pgo.detect_non_inertial_episodes(
+        kf_t, kf_p, kf_R, imu_raw[:, 0], imu_raw[:, 4:7],
+    )
+    if ni_episodes:
+        ep_str = ", ".join(f"[{a:.0f}..{b:.0f}s, I={imp:.2f}m/s]" for a, b, imp in ni_episodes)
+        print(
+            f"[{seq}] [NI-CABIN] Detected {len(ni_episodes)} sustained moving-cabin episode(s) "
+            f"({int(cabin_mask.sum())}/{N} KFs): {ep_str}",
+            flush=True,
+        )
     if enable_vlad_pgo and n_loop_p > 0:
         kf_p_pgo, kf_R_pgo, results, pgo_stats = place_rec_pgo.verify_loops_and_prealign_pgo(
             kf_t, kf_p, kf_R, T_bc, rays_list, results, float(K[0, 0]),
+            cum_ni_impulse=cum_ni, cabin_mask=cabin_mask,
         )
         if pgo_stats["n_pgo_active"] > 0:
             # Rotate velocities with PGO pose deltas so body-frame velocity R^T v stays invariant!
@@ -981,6 +1087,21 @@ def build_packet(seq_dir, vio_tum, out_packet, *, kf_step=0.5, max_kfs=5000,
             kf_v = np.einsum("nij,nj->ni", dR_pgo, kf_v)
             kf_p = kf_p_pgo
             kf_R = kf_R_pgo
+            tp_mask = pgo_stats.get("teleport_cabin_mask")
+            if tp_mask is not None and np.any(tp_mask):
+                cabin_mask = cabin_mask | tp_mask
+                # Re-initialize velocity from PGO displacement inside stretched teleport cabin!
+                for idx_c in np.nonzero(tp_mask)[0]:
+                    i0 = max(0, int(idx_c) - 1)
+                    i1 = min(N - 1, int(idx_c) + 1)
+                    dt_c = float(kf_t[i1] - kf_t[i0])
+                    if dt_c > 0.05:
+                        kf_v[idx_c] = (kf_p[i1] - kf_p[i0]) / dt_c
+                print(
+                    f"[{seq}] [TP-CABIN] Activated closed-loop cabin attenuation on {int(tp_mask.sum())}/{N} KFs "
+                    f"(total cabin KFs: {int(cabin_mask.sum())})",
+                    flush=True,
+                )
             kf_q_xyzw = Rot.from_matrix(kf_R).as_quat()
             kf_q_wxyz = np.column_stack([kf_q_xyzw[:, 3], kf_q_xyzw[:, 0:3]])
             for i in range(N):
@@ -1203,19 +1324,27 @@ def build_packet(seq_dir, vio_tum, out_packet, *, kf_step=0.5, max_kfs=5000,
                     if int(inl2.sum()) >= min_obs:
                         lm_id = len(active_pts)
                         active_pts.append(X2)
-                        kfs_in2, cams_in2, uvs_in2, rays_in2 = kfs[inl2], cams[inl2], uvs[inl2], rays[inl2]
-                        if cam_model == 1:
+                        kfs_in2, cams_in2, fs_in2, uvs_in2, rays_in2 = kfs[inl2], cams[inl2], fs[inl2], uvs[inl2], rays[inl2]
+                        if cam_model == 1 and fisheye_max_kfs_per_track > 0:
                             u_kfs2 = np.unique(kfs_in2)
-                            if len(u_kfs2) > 10:
-                                pick2 = np.linspace(0, len(u_kfs2) - 1, 10).round().astype(int)
+                            if len(u_kfs2) > fisheye_max_kfs_per_track:
+                                pick2 = np.linspace(0, len(u_kfs2) - 1, fisheye_max_kfs_per_track).round().astype(int)
                                 ks2 = set(u_kfs2[pick2].tolist())
                                 m2 = np.fromiter((int(k) in ks2 for k in kfs_in2), dtype=bool, count=len(kfs_in2))
-                                kfs_in2, cams_in2, uvs_in2, rays_in2 = kfs_in2[m2], cams_in2[m2], uvs_in2[m2], rays_in2[m2]
+                                kfs_in2, cams_in2, fs_in2, uvs_in2, rays_in2 = kfs_in2[m2], cams_in2[m2], fs_in2[m2], uvs_in2[m2], rays_in2[m2]
                         n_loop_lm += 1
                         if len(set(cams_in2)) == 2:
                             n_stereo_lm += 1
-                        for kf_i, c_i, uv, rz_i in zip(kfs_in2, cams_in2, uvs_in2, rays_in2[:, 2]):
-                            active_obs.append((int(kf_i), int(c_i), lm_id, float(uv[0]), float(uv[1]), float(obs_w[kf_i, c_i]) * _fov_w(rz_i)))
+                        for kf_i, c_i, f_i, uv, rz_i in zip(kfs_in2, cams_in2, fs_in2, uvs_in2, rays_in2[:, 2]):
+                            w_obs = float(obs_w[kf_i, c_i]) * _fov_w(rz_i)
+                            k_im = 2 * int(kf_i) + int(c_i)
+                            if hybrid_neural and (orig_sift_counts[k_im] <= int(f_i) < neural_end_counts[k_im]):
+                                w_obs *= 0.45
+                            if cabin_mask[kf_i] and float(np.linalg.norm(X2 - kf_p[kf_i])) < 8.0:
+                                w_obs *= 0.005
+                            elif cabin_mask[kf_i] and float(np.linalg.norm(X2 - kf_p[kf_i])) < 12.0:
+                                w_obs *= 0.03
+                            active_obs.append((int(kf_i), int(c_i), lm_id, float(uv[0]), float(uv[1]), w_obs))
                         continue
             # Otherwise save as candidate
             for kf_i, c_i, uv in zip(kfs, cams, uvs):
@@ -1233,23 +1362,32 @@ def build_packet(seq_dir, vio_tum, out_packet, *, kf_step=0.5, max_kfs=5000,
         active_pts.append(X)
         kfs_in = kfs[inlier]
         cams_in = cams[inlier]
+        fs_in = fs[inlier]
         uvs_in = uvs[inlier]
         rays_in = rays[inlier]
         # On wide-FOV fisheye, cap unique KFs per track at <= 10 (evenly spaced, preserving
         # endpoints & stereo pairs) so super-long 100-KF tracks don't densify the Schur complement.
-        if cam_model == 1:
+        if cam_model == 1 and fisheye_max_kfs_per_track > 0:
             u_kfs = np.unique(kfs_in)
-            if len(u_kfs) > 10:
-                pick_idx = np.linspace(0, len(u_kfs) - 1, 10).round().astype(int)
+            if len(u_kfs) > fisheye_max_kfs_per_track:
+                pick_idx = np.linspace(0, len(u_kfs) - 1, fisheye_max_kfs_per_track).round().astype(int)
                 keep_set = set(u_kfs[pick_idx].tolist())
                 m_sub = np.fromiter((int(k) in keep_set for k in kfs_in), dtype=bool, count=len(kfs_in))
-                kfs_in, cams_in, uvs_in, rays_in = kfs_in[m_sub], cams_in[m_sub], uvs_in[m_sub], rays_in[m_sub]
+                kfs_in, cams_in, fs_in, uvs_in, rays_in = kfs_in[m_sub], cams_in[m_sub], fs_in[m_sub], uvs_in[m_sub], rays_in[m_sub]
         if len(set(cams_in)) == 2:
             n_stereo_lm += 1
         if float(kf_t[kfs_in[-1]] - kf_t[kfs_in[0]]) > 25.0:
             n_loop_lm += 1
-        for kf_i, c_i, uv, rz_i in zip(kfs_in, cams_in, uvs_in, rays_in[:, 2]):
-            active_obs.append((int(kf_i), int(c_i), lm_id, float(uv[0]), float(uv[1]), float(obs_w[kf_i, c_i]) * _fov_w(rz_i)))
+        for kf_i, c_i, f_i, uv, rz_i in zip(kfs_in, cams_in, fs_in, uvs_in, rays_in[:, 2]):
+            w_obs = float(obs_w[kf_i, c_i]) * _fov_w(rz_i)
+            k_im = 2 * int(kf_i) + int(c_i)
+            if hybrid_neural and (orig_sift_counts[k_im] <= int(f_i) < neural_end_counts[k_im]):
+                w_obs *= 0.45
+            if cabin_mask[kf_i] and float(np.linalg.norm(X - kf_p[kf_i])) < 8.0:
+                w_obs *= 0.005
+            elif cabin_mask[kf_i] and float(np.linalg.norm(X - kf_p[kf_i])) < 12.0:
+                w_obs *= 0.03
+            active_obs.append((int(kf_i), int(c_i), lm_id, float(uv[0]), float(uv[1]), w_obs))
 
     P = len(active_pts)
     O = len(active_obs)
@@ -1257,7 +1395,7 @@ def build_packet(seq_dir, vio_tum, out_packet, *, kf_step=0.5, max_kfs=5000,
     # Bound active observation density per keyframe (~320 obs/kf) on wide-FOV fisheye so Schur
     # Cholesky stays fast (~1s/iter), sparse/dark corridors NEVER drop tracks, and visual-to-IMU
     # weight balance stays well-conditioned (~10:1).
-    if cam_model == 1 and O > int(340 * N) and P > 0:
+    if cam_model == 1 and fisheye_obs_budget > 0 and O > int(fisheye_obs_budget * N) and P > 0:
         lm_obs_map = [[] for _ in range(P)]
         for row in active_obs:
             lm_obs_map[row[2]].append(row)
@@ -1270,7 +1408,8 @@ def build_packet(seq_dir, vio_tum, out_packet, *, kf_step=0.5, max_kfs=5000,
             path_i = float(cum_dist[kf_hi] - cum_dist[kf_lo])
             is_st = 1.0 if len(cams_i) == 2 else 0.0
             is_lp = 1.0 if (span_i > 25.0 and path_i >= min_loop_path) else 0.0
-            scores[lm_i] = len(rows) + 4.0 * is_st + 8.0 * is_lp + min(span_i, 20.0) * 0.2
+            mean_w = sum(r[5] for r in rows) / max(len(rows), 1)
+            scores[lm_i] = mean_w * (len(rows) + 4.0 * is_st + 8.0 * is_lp + min(span_i, 20.0) * 0.2)
         order = np.argsort(-scores)
         kf_cnt = np.zeros(N, dtype=np.int32)
         new_pts = []
@@ -1281,7 +1420,7 @@ def build_packet(seq_dir, vio_tum, out_packet, *, kf_step=0.5, max_kfs=5000,
             kfs_r = [r[0] for r in rows]
             min_c = min(kf_cnt[k] for k in kfs_r)
             avg_c = sum(kf_cnt[k] for k in kfs_r) / len(kfs_r)
-            if min_c < 140 or avg_c < 300.0:
+            if min_c < int(0.42 * fisheye_obs_budget) or avg_c < float(0.88 * fisheye_obs_budget):
                 nid = len(new_pts)
                 new_pts.append(active_pts[lm_i])
                 for r in rows:
@@ -1345,6 +1484,14 @@ def build_packet(seq_dir, vio_tum, out_packet, *, kf_step=0.5, max_kfs=5000,
         f.write(cand_arr.tobytes())
         # IMU: (I x 7 float64: t, gx, gy, gz, ax, ay, az)
         f.write(imu_sub.tobytes())
+
+    # Save optional cabin_mask sidecar for Moving-Platform accel decoupling in flex_viba (v4.6-MP)
+    cabin_path = Path(str(out_packet) + ".cabin.bin")
+    if np.any(cabin_mask):
+        cabin_path.write_bytes(np.ascontiguousarray(cabin_mask, dtype=np.uint8).tobytes())
+        print(f"[{seq}] Wrote cabin mask sidecar {cabin_path} ({int(cabin_mask.sum())}/{N} cabin KFs)", flush=True)
+    elif cabin_path.is_file():
+        cabin_path.unlink()
 
     # Also save ALL cam0 frame timestamps (for dense 20 Hz export covering 100% of frames)
     np.savez(

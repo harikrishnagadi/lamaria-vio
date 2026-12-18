@@ -18,6 +18,7 @@ from scipy.spatial.transform import Rotation as Rot, Slerp
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import build_tracks
+import augment_rgb
 import eval_local
 
 
@@ -156,6 +157,11 @@ def main():
     ap.add_argument("--dual_imu", action="store_true", help="Fuse Aria secondary IMU (imu-left) if available")
     ap.add_argument("--no_dual_imu", action="store_true", help="Disable auto dual-IMU when --fisheye is set")
     ap.add_argument("--no_vlad_pgo", action="store_true", help="Disable global RootSIFT-VLAD retrieval & SE(3) PGO pre-alignment")
+    ap.add_argument("--covis", action="store_true", help="Enable v4.0 local-map covisibility track extension (3..40s, <6m, <55deg)")
+    ap.add_argument("--hybrid_neural", action="store_true", help="Enable v4.0 Hybrid MegaLoc + sparse SuperPoint/LightGlue loops & dark rescue")
+    ap.add_argument("--no_rgb", action="store_true", help="Disable v5.0 Tri-Camera RGB augmentation even when sd/<seq>/cam2 exists")
+    ap.add_argument("--max_rgb_obs", type=int, default=200, help="Per-KF cam2 observation budget for v5.0 Tri-Camera RGB")
+    ap.add_argument("--neural_device", default="auto", help="PyTorch device for --hybrid_neural (auto|cuda|mps|cpu)")
     ap.add_argument("--imu1_root", default="/Volumes/SSD/paper/lamaria_data/sd", help="Root dir containing <seq>/imu1/data.csv & factory_calibration.json")
     ap.add_argument("--extra", nargs=argparse.REMAINDER, default=[], help="Extra flags passed to flex_viba binary")
     args = ap.parse_args()
@@ -181,7 +187,17 @@ def main():
             use_mp=not args.no_mp,
             sd_dir=sd_dir,
             enable_vlad_pgo=not args.no_vlad_pgo,
+            enable_covis=args.covis,
+            hybrid_neural=args.hybrid_neural,
+            neural_device=args.neural_device,
         )
+        # FlexVIO v5.0: Auto-upgrade FVBA0002 -> FVBA0003 with forward 110-deg camera-rgb (cam2) when available
+        if sd_dir is not None and (not args.no_rgb) and (sd_dir / "cam2" / "data.csv").is_file():
+            augment_rgb.augment_packet_with_rgb(
+                pkt, sd_dir, pkt,
+                max_rgb_obs_per_kf=args.max_rgb_obs,
+                threads=args.threads,
+            )
 
     use_dual_imu = args.dual_imu or (args.fisheye and not args.no_dual_imu)
     imu1_root = args.sd_root if args.fisheye else args.imu1_root
@@ -195,6 +211,9 @@ def main():
         if imu1_bin.is_file():
             imu1_args = ["--imu1", str(imu1_bin)]
 
+    cabin_bin = Path(str(pkt) + ".cabin.bin")
+    cabin_args = ["--cabin_mask", str(cabin_bin)] if cabin_bin.is_file() else []
+
     prefix = out_dir / f"{args.seq}_{args.tag}"
     cmd = [
         str(HERE / "flex_viba"),
@@ -203,6 +222,7 @@ def main():
         "--chunk_dt", str(args.chunk_dt),
         "--threads", str(args.threads),
         *imu1_args,
+        *cabin_args,
         *args.extra,
     ]
     print("Running:", " ".join(cmd), flush=True)
@@ -219,7 +239,7 @@ def main():
     )
     print(f"[{args.seq}] Dense trajectory written: {dense_txt} (total {time.time() - t0:.1f}s)", flush=True)
     if args.cleanup_packet:
-        for fp in (pkt, Path(str(pkt) + ".meta.npz")):
+        for fp in (pkt, Path(str(pkt) + ".meta.npz"), Path(str(pkt) + ".cabin.bin")):
             if fp.is_file():
                 fp.unlink()
 

@@ -48,6 +48,7 @@ using V3 = Eigen::Vector3d;
 using V6 = Eigen::Matrix<double, 6, 1>;
 using V9 = Eigen::Matrix<double, 9, 1>;
 using M3 = Eigen::Matrix3d;
+using M9 = Eigen::Matrix<double, 9, 9>;
 using M23 = Eigen::Matrix<double, 2, 3>;
 using M26 = Eigen::Matrix<double, 2, 6>;
 using M39 = Eigen::Matrix<double, 3, 9>;
@@ -264,6 +265,8 @@ struct Preint {
     M3 J_v_ar = M3::Zero(), J_p_ar = M3::Zero();
     M36 J_v_sc = M36::Zero(), J_p_sc = M36::Zero();
     M32 J_R_tm = M32::Zero(), J_v_tm = M32::Zero(), J_p_tm = M32::Zero();
+    // Exact 9x9 Forster unit-variance preintegration covariances: Sigma = sg^2*cov_g + sa^2*cov_a
+    M9 cov_g = M9::Zero(), cov_a = M9::Zero();
 };
 
 // Integrate IMU over [t0, t1] with shifted timestamps (t_imu + dt_g / dt_a)
@@ -284,6 +287,7 @@ static void integrate_raw(
         out_jac->J_R_mg.setZero(); out_jac->J_v_mg.setZero(); out_jac->J_p_mg.setZero();
         out_jac->J_v_ar.setZero(); out_jac->J_p_ar.setZero();
         out_jac->J_v_sc.setZero(); out_jac->J_p_sc.setZero();
+        out_jac->cov_g.setZero(); out_jac->cov_a.setZero();
     }
 
     M3 A_acc = M3::Identity() + skew(ar) + sym6(sc);
@@ -377,6 +381,21 @@ static void integrate_raw(
             M36 d_sc = R_mid * Dsc;
             out_jac->J_p_sc += out_jac->J_v_sc * dt + d_sc * hdt2;
             out_jac->J_v_sc += d_sc * dt;
+
+            // Exact 9x9 Forster discrete-time covariance propagation (unit-variance gyro & accel)
+            M9 A_cov = M9::Identity();
+            A_cov.block<3, 3>(0, 0) = stT;
+            A_cov.block<3, 3>(3, 0) = -Ra_skew * dt;
+            A_cov.block<3, 3>(6, 0) = -Ra_skew * hdt2;
+            A_cov.block<3, 3>(6, 3) = M3::Identity() * dt;
+            out_jac->cov_g = A_cov * out_jac->cov_g * A_cov.transpose();
+            out_jac->cov_g.block<3, 3>(0, 0) += M3::Identity() * dt;
+            out_jac->cov_a = A_cov * out_jac->cov_a * A_cov.transpose();
+            double dt3_3 = dt * dt * dt / 3.0;
+            out_jac->cov_a.block<3, 3>(3, 3) += M3::Identity() * dt;
+            out_jac->cov_a.block<3, 3>(3, 6) += M3::Identity() * hdt2;
+            out_jac->cov_a.block<3, 3>(6, 3) += M3::Identity() * hdt2;
+            out_jac->cov_a.block<3, 3>(6, 6) += M3::Identity() * dt3_3;
         }
 
         dp += dv * dt + 0.5 * a_rot * (dt * dt);
@@ -433,12 +452,18 @@ struct State {
     V3 ar = V3::Zero();
     V6 sc = V6::Zero();
     V2 tm = V2::Zero();
+    V6 th0 = V6::Zero(); // 2-exponential thermal gyro warm-up basis [c1(3), c2(3)] for imu0
     // Optional secondary IMU (e.g. Aria imu-left at lever arm T_BL from imu-right)
     vector<V3> bg1, ba1;
     Eigen::Matrix<double, 9, 1> mg1 = Eigen::Matrix<double, 9, 1>::Zero();
     V3 ar1 = V3::Zero();
     V6 sc1 = V6::Zero();
     V2 tm1 = V2::Zero();
+    V6 th1 = V6::Zero(); // 2-exponential thermal gyro warm-up basis [c1(3), c2(3)] for imu1
+    // Optional 3rd camera (e.g. Aria forward 110-deg camera-rgb rigidly mounted on flex_cam pod)
+    M3 R_f2 = M3::Identity();
+    V3 t_f2 = V3::Zero();
+    double foc2 = 0.0;
 };
 
 struct Config {
@@ -448,19 +473,31 @@ struct Config {
     double sigma_g1 = 0.0006;
     double sigma_a1 = 0.0035;
     string imu1_path = "";
+    string cabin_mask_path = "";
     double bg_rw = 2e-5;       // rad/s / sqrt(s)
+    double bg_curv = 0.0;      // optional 2nd-order gyro-bias curvature prior (rad/s per chunk^2; <=0 disables)
     double ba_rw = 4e-3;       // m/s^2 / sqrt(s)
-    double extr_r_rw = 0.0008; // rad per chunk
-    double extr_t_rw = 0.0005; // m per chunk
+    double extr_r_rw = 0.00018; // rad per chunk (smooth thermal flex, prevents 16s scale jitter)
+    double extr_t_rw = 0.00012; // m per chunk
     double focal_rw = 0.035;   // px per chunk
+    double focal_eq_sig = 0.05; // px coupling prior on (f0 - f0_fac) - (f1 - f1_fac) (<=0 disables)
+    double vis_weight = 1.0;   // global visual observation weight multiplier
+    double vis_kf_neff = 0.0;  // optional fixed per-KF effective-DOF cap (overrides vis_rate if > 0)
+    double vis_rate = 0.0;     // optional time-invariant visual effective obs/sec (<=0 disables)
+    double loop_boost = 1.0;   // multiplier on long-horizon loop landmarks (1.0 = neutral)
+    bool enable_thermal = false; // free 2-exp basis off by default (use real IMU temperature instead!)
+    double mg_sym_sig = 0.006; // prior sigma on symmetric gyro scale/non-orthogonality
+    double sc_diag_sig = 0.008; // prior sigma on accel diagonal scale
+    bool legacy_anchor = false; // if true, pin cam0 instead of auto-pinning IMU-proximate rigid cam
     double huber_px = 1.5;
     double outlier_px = 3.5;
     double recover_px = 1.5;
     double imu_acc_huber = 8.0; // whitened 6-D [rv,rp] Huber threshold (<=0 disables -> L2)
     double imu_gyr_huber = 12.0; // whitened 3-D rR Huber threshold (<=0 disables -> L2)
     bool imu_cauchy = false;    // if true, use Cauchy on accel in Pass 1/2 (heavy moving platforms)
-    int max_iters_p0 = 100;
-    int max_iters_p1 = 150;
+    bool diag_imu_cov = false;  // if true, revert to legacy diagonal IMU whitening instead of exact 9x9 Forster
+    int max_iters_p0 = 260;
+    int max_iters_p1 = 240;
     int max_iters_p2 = 60;
     int threads = 8;
     bool enable_stereo_flex = true;
@@ -621,6 +658,7 @@ int main(int argc, char **argv) {
         auto nexti = [&]() { return (i + 1 < argc) ? atoi(argv[++i]) : 0; };
         if (a == "--chunk_dt") cfg.chunk_dt = nextd();
         else if (a == "--bg_rw") cfg.bg_rw = nextd();
+        else if (a == "--bg_curv") cfg.bg_curv = nextd();
         else if (a == "--ba_rw") cfg.ba_rw = nextd();
         else if (a == "--extr_r_rw") cfg.extr_r_rw = nextd();
         else if (a == "--extr_t_rw") cfg.extr_t_rw = nextd();
@@ -635,9 +673,11 @@ int main(int argc, char **argv) {
         else if (a == "--no_gyro") cfg.enable_gyro_mat = false;
         else if (a == "--no_acc") cfg.enable_acc_cal = false;
         else if (a == "--no_time") cfg.enable_time = false;
+        else if (a == "--no_thermal") cfg.enable_thermal = false;
         else if (a == "--check_grad") cfg.check_grad = true;
         else if (a == "--diag") cfg.diag = true;
         else if (a == "--imu1" && i + 1 < argc) cfg.imu1_path = argv[++i];
+        else if (a == "--cabin_mask" && i + 1 < argc) cfg.cabin_mask_path = argv[++i];
         else if (a == "--sigma_g") cfg.sigma_g = nextd();
         else if (a == "--sigma_a") cfg.sigma_a = nextd();
         else if (a == "--sigma_g1") cfg.sigma_g1 = nextd();
@@ -645,11 +685,20 @@ int main(int argc, char **argv) {
         else if (a == "--imu_acc_huber") cfg.imu_acc_huber = nextd();
         else if (a == "--imu_gyr_huber") cfg.imu_gyr_huber = nextd();
         else if (a == "--imu_cauchy") cfg.imu_cauchy = true;
+        else if (a == "--diag_imu_cov") cfg.diag_imu_cov = true;
+        else if (a == "--focal_eq_sig") cfg.focal_eq_sig = nextd();
+        else if (a == "--vis_weight") cfg.vis_weight = nextd();
+        else if (a == "--vis_kf_neff") cfg.vis_kf_neff = nextd();
+        else if (a == "--vis_rate") cfg.vis_rate = nextd();
+        else if (a == "--loop_boost") cfg.loop_boost = nextd();
+        else if (a == "--mg_sym_sig") cfg.mg_sym_sig = nextd();
+        else if (a == "--sc_diag_sig") cfg.sc_diag_sig = nextd();
+        else if (a == "--legacy_anchor") cfg.legacy_anchor = true;
     }
 
     auto t_prog0 = chrono::steady_clock::now();
 
-    // 1. Read binary packet ("FVBA0001" pinhole or "FVBA0002" pinhole/fisheye)
+    // 1. Read binary packet ("FVBA0001" pinhole, "FVBA0002" 2-cam fisheye, "FVBA0003" 3-cam fisheye+RGB)
     ifstream f(pkt_path, ios::binary);
     if (!f) { cerr << "Cannot open packet: " << pkt_path << "\n"; return 2; }
     char magic[8];
@@ -657,39 +706,71 @@ int main(int argc, char **argv) {
     int pkt_ver = 0;
     if (memcmp(magic, "FVBA0001", 8) == 0) pkt_ver = 1;
     else if (memcmp(magic, "FVBA0002", 8) == 0) pkt_ver = 2;
+    else if (memcmp(magic, "FVBA0003", 8) == 0) pkt_ver = 3;
     else { cerr << "Bad packet magic\n"; return 3; }
+    const int ncams = (pkt_ver >= 3) ? 3 : 2;
+    const bool has_cam2 = (ncams == 3);
     int64_t H[5];
     f.read((char *)H, sizeof(H));
     int N = (int)H[0], P = (int)H[1], O = (int)H[2], I_cnt = (int)H[3], C_obs = (int)H[4];
 
-    double K_fac[2][4];
-    f.read((char *)K_fac, sizeof(K_fac));
-    double aspect[2] = {K_fac[0][1] / K_fac[0][0], K_fac[1][1] / K_fac[1][0]};
+    double K_fac[3][4];
+    memset(K_fac, 0, sizeof(K_fac));
+    f.read((char *)K_fac, ncams * 4 * sizeof(double));
+    double aspect[3] = {
+        K_fac[0][1] / max(K_fac[0][0], 1e-9),
+        K_fac[1][1] / max(K_fac[1][0], 1e-9),
+        has_cam2 ? (K_fac[2][1] / max(K_fac[2][0], 1e-9)) : 1.0
+    };
 
-    Eigen::Matrix<double, 4, 4, Eigen::RowMajor> Tbc0_raw, Tbc1_raw;
+    Eigen::Matrix<double, 4, 4, Eigen::RowMajor> Tbc0_raw, Tbc1_raw, Tbc2_raw;
+    Tbc2_raw.setIdentity();
     f.read((char *)Tbc0_raw.data(), 16 * sizeof(double));
     f.read((char *)Tbc1_raw.data(), 16 * sizeof(double));
+    if (has_cam2) f.read((char *)Tbc2_raw.data(), 16 * sizeof(double));
     int cam_model = 0;
-    double cam_dist[2][12];
+    double cam_dist[3][12];
     memset(cam_dist, 0, sizeof(cam_dist));
     if (pkt_ver >= 2) {
         int64_t cm64 = 0;
         f.read((char *)&cm64, sizeof(cm64));
         cam_model = (int)cm64;
-        f.read((char *)cam_dist, sizeof(cam_dist));
+        f.read((char *)cam_dist, ncams * 12 * sizeof(double));
     }
     cerr << "CAMERA model=" << (cam_model == 0 ? "PINHOLE" : "RAD_TAN_THIN_PRISM_FISHEYE")
+         << " ncams=" << ncams
          << " f0=" << fixed << setprecision(2) << K_fac[0][0]
-         << " f1=" << K_fac[1][0]
-         << " | imu_robust=(" << setprecision(1) << cfg.imu_acc_huber
+         << " f1=" << K_fac[1][0];
+    if (has_cam2) cerr << " f2=" << K_fac[2][0];
+    cerr << " | imu_robust=(" << setprecision(1) << cfg.imu_acc_huber
          << "," << cfg.imu_gyr_huber << (cfg.imu_cauchy ? ",CauchyP12" : ",Huber") << ")" << endl;
-    M3 RB0 = Tbc0_raw.block<3, 3>(0, 0);
-    V3 tB0 = Tbc0_raw.block<3, 1>(0, 3);
-    M3 RB1_fac = Tbc1_raw.block<3, 3>(0, 0);
-    V3 tB1_fac = Tbc1_raw.block<3, 1>(0, 3);
+    M3 RB0_raw = Tbc0_raw.block<3, 3>(0, 0);
+    V3 tB0_raw = Tbc0_raw.block<3, 1>(0, 3);
+    M3 RB1_raw = Tbc1_raw.block<3, 3>(0, 0);
+    V3 tB1_raw = Tbc1_raw.block<3, 1>(0, 3);
+    M3 RB2_raw = Tbc2_raw.block<3, 3>(0, 0);
+    V3 tB2_raw = Tbc2_raw.block<3, 1>(0, 3);
+    // Physically anchor the camera rigidly mounted next to imu0 (e.g. Aria camera-slam-right,
+    // 6.7mm from imu-right) and flex the opposite-temple camera across the flexible nose bridge!
+    const int rigid_cam = (!cfg.legacy_anchor && tB1_raw.norm() < tB0_raw.norm()) ? 1 : 0;
+    const int flex_cam = 1 - rigid_cam;
+    M3 RB0 = (rigid_cam == 0) ? RB0_raw : RB1_raw;
+    V3 tB0 = (rigid_cam == 0) ? tB0_raw : tB1_raw;
+    M3 RB1_fac = (flex_cam == 1) ? RB1_raw : RB0_raw;
+    V3 tB1_fac = (flex_cam == 1) ? tB1_raw : tB0_raw;
     M3 R01_fac = RB0.transpose() * RB1_fac;
     V3 t01_fac = RB0.transpose() * (tB1_fac - tB0);
+    // cam2 (camera-rgb) is mounted 1.38 cm from flex_cam (slam-left) in the same rigid left pod
+    M3 R_f2_fac = RB1_fac.transpose() * RB2_raw;
+    V3 t_f2_fac = RB1_fac.transpose() * (tB2_raw - tB1_fac);
     double B_fac = t01_fac.norm();
+    cerr << "ANCHOR rigid_cam=cam" << rigid_cam << " (|t_B|=" << fixed << setprecision(4) << tB0.norm()
+         << "m) flex_cam=cam" << flex_cam << " (|t_B|=" << tB1_fac.norm() << "m)";
+    if (has_cam2) cerr << " cam2_rgb (|t_f2|=" << t_f2_fac.norm() << "m on flex pod)";
+    cerr << " | extr_r_rw=" << setprecision(5) << cfg.extr_r_rw
+         << " focal_eq=" << setprecision(3) << cfg.focal_eq_sig
+         << " vis_w=" << cfg.vis_weight << " vis_rate=" << setprecision(1) << cfg.vis_rate
+         << "/s loop_boost=" << cfg.loop_boost << "x" << endl;
 
     vector<double> times(N);
     f.read((char *)times.data(), N * sizeof(double));
@@ -709,6 +790,23 @@ int main(int argc, char **argv) {
         st.v[i] = V3(vbuf[3 * i], vbuf[3 * i + 1], vbuf[3 * i + 2]);
     }
 
+    // Optional cabin mask sidecar (N uint8 bytes) for Moving-Platform accel decoupling (v4.6-MP)
+    vector<uint8_t> cabin_kf(N, 0);
+    int n_cabin_kfs = 0;
+    if (!cfg.cabin_mask_path.empty()) {
+        ifstream fc(cfg.cabin_mask_path, ios::binary);
+        if (fc) {
+            fc.read((char *)cabin_kf.data(), N);
+            if ((int)fc.gcount() == N) {
+                for (auto b : cabin_kf) if (b) n_cabin_kfs++;
+                cerr << "CABIN_MASK loaded " << n_cabin_kfs << "/" << N
+                     << " moving-cabin KFs (v5.2 Newtonian: visual decoupled, IMU=1.0x full)" << endl;
+            } else {
+                fill(cabin_kf.begin(), cabin_kf.end(), 0);
+            }
+        }
+    }
+
     st.X.resize(P);
     if (P > 0) {
         vector<double> xbuf(3 * P);
@@ -718,6 +816,7 @@ int main(int argc, char **argv) {
     }
 
     vector<Obs> obs(O);
+    vector<double> kf_vis_scale(N, cfg.vis_weight);
     if (O > 0) {
         vector<double> obuf(6 * O);
         f.read((char *)obuf.data(), 6 * O * sizeof(double));
@@ -725,6 +824,63 @@ int main(int argc, char **argv) {
             obs[j] = {(int)llround(obuf[6 * j]), (int)llround(obuf[6 * j + 1]),
                       (int)llround(obuf[6 * j + 2]), obuf[6 * j + 3], obuf[6 * j + 4],
                       obuf[6 * j + 5]};
+        }
+        // v5.2 Newtonian Moving-Cabin Visual Decoupling:
+        // On detected moving-cabin KFs (where |int(R*a+g)dt - dv_vis| proves visual features are
+        // locked onto accelerating cabin walls), drop cabin visual obs so static tram/train seats
+        // cannot fight Newton's 2nd Law (dual-IMU bridge) or snap back pre/post-transit PGO loops.
+        if (n_cabin_kfs > 0) {
+            vector<int> non_cab_cnt(P, 0);
+            for (const auto &o : obs) {
+                if (!cabin_kf[o.kf]) non_cab_cnt[o.lm]++;
+            }
+            vector<Obs> obs_clean;
+            obs_clean.reserve(obs.size());
+            int dropped_cab = 0;
+            for (const auto &o : obs) {
+                if (!cabin_kf[o.kf] && non_cab_cnt[o.lm] >= 2) {
+                    obs_clean.push_back(o);
+                } else {
+                    dropped_cab++;
+                }
+            }
+            cerr << "CABIN_VIS_DECOUPLE dropped " << dropped_cab << "/" << obs.size()
+                 << " moving-cabin visual obs (kept " << obs_clean.size() << " static-world obs)" << endl;
+            obs.swap(obs_clean);
+            O = (int)obs.size();
+        }
+        // Identify temporally uncorrelated long-horizon loop landmarks (span > 25 s)
+        vector<int> lm_min(P, N), lm_max(P, -1);
+        for (const auto &o : obs) {
+            if (o.kf < lm_min[o.lm]) lm_min[o.lm] = o.kf;
+            if (o.kf > lm_max[o.lm]) lm_max[o.lm] = o.kf;
+        }
+        vector<uint8_t> is_loop_lm(P, 0);
+        for (int j = 0; j < P; j++) {
+            if (lm_max[j] > lm_min[j] && (times[lm_max[j]] - times[lm_min[j]]) > 25.0)
+                is_loop_lm[j] = 1;
+        }
+        if (cfg.vis_kf_neff > 0.0 || cfg.vis_rate > 0.0) {
+            vector<double> kf_wsum(N, 0.0);
+            for (const auto &o : obs) kf_wsum[o.kf] += o.w;
+            for (int i = 0; i < N; i++) {
+                double dt_i = 0.4;
+                if (N >= 2) {
+                    if (i == 0) dt_i = times[1] - times[0];
+                    else if (i == N - 1) dt_i = times[N - 1] - times[N - 2];
+                    else dt_i = 0.5 * (times[i + 1] - times[i - 1]);
+                    dt_i = clamp(dt_i, 0.15, 2.0);
+                }
+                double neff_i = (cfg.vis_kf_neff > 0.0) ? cfg.vis_kf_neff : (cfg.vis_rate * dt_i);
+                kf_vis_scale[i] = (kf_wsum[i] > neff_i) ? (neff_i / kf_wsum[i]) : 1.0;
+                kf_vis_scale[i] *= cfg.vis_weight;
+            }
+        }
+        for (auto &o : obs) {
+            double sc = kf_vis_scale[o.kf];
+            if (is_loop_lm[o.lm] && cfg.loop_boost > 1.0)
+                sc = min(1.0 * cfg.vis_weight, sc * cfg.loop_boost);
+            o.w *= sc;
         }
     }
 
@@ -762,6 +918,9 @@ int main(int argc, char **argv) {
     st.R01.assign(C, R01_fac);
     st.t01.assign(C, t01_fac);
     st.foc.assign(C, V2(K_fac[0][0], K_fac[1][0]));
+    st.R_f2 = R_f2_fac;
+    st.t_f2 = t_f2_fac;
+    st.foc2 = has_cam2 ? K_fac[2][0] : 0.0;
 
     // Optional secondary IMU sidecar ("FIMU0001")
     bool has_imu1 = false;
@@ -824,7 +983,10 @@ int main(int argc, char **argv) {
     };
     update_arm_v(st);
 
-    // Initialize gravity from VIO poses + raw IMU average specific force
+    // Initialize gravity from VIO poses + raw IMU average specific force, then pre-rotate
+    // the entire state (R, p, v, X) so gravity is EXACTLY [0, 0, -9.8065] (4-DOF VI-BA gauge!).
+    // This eliminates 50-150m rigid-body tilt unwinding around a noisy kf 0 startup pose.
+    M3 R_grav_align = M3::Identity();
     {
         V3 av = V3::Zero();
         for (int i = 0; i < N - 1; i++) {
@@ -833,20 +995,56 @@ int main(int argc, char **argv) {
                           M3::Zero(), V3::Zero(), V6::Zero(), 0.0, 0.0, dR, dv, dp, false);
             av += st.R[i] * dv;
         }
-        st.g = -av.normalized() * 9.8065;
+        V3 g_est = -av.normalized();
+        V3 g_tgt(0.0, 0.0, -1.0);
+        V3 axis = g_est.cross(g_tgt);
+        double sin_a = axis.norm();
+        double cos_a = clamp(g_est.dot(g_tgt), -1.0, 1.0);
+        if (sin_a > 1e-9) {
+            R_grav_align = expSO3((atan2(sin_a, cos_a) / sin_a) * axis);
+        } else if (cos_a < 0.0) {
+            R_grav_align = expSO3(V3(M_PI, 0.0, 0.0));
+        }
+        for (int i = 0; i < N; i++) {
+            st.R[i] = R_grav_align * st.R[i];
+            st.p[i] = R_grav_align * st.p[i];
+            st.v[i] = R_grav_align * st.v[i];
+        }
+        for (int j = 0; j < P; j++) st.X[j] = R_grav_align * st.X[j];
+        st.g = V3(0.0, 0.0, -9.8065);
     }
+
+    // Pick well-constrained mid-walk gauge anchor keyframe (cuts SO(3) lever arm in half -> 4x less curvature!)
+    int anchor_kf = N / 2;
+    {
+        vector<int> kf_obs_cnt(N, 0);
+        for (const auto &o : obs) kf_obs_cnt[o.kf]++;
+        for (int off = 0; off < N / 2; off++) {
+            int c1 = N / 2 + off, c2 = N / 2 - off;
+            if (c1 < N && kf_obs_cnt[c1] >= 50) { anchor_kf = c1; break; }
+            if (c2 >= 0 && kf_obs_cnt[c2] >= 50) { anchor_kf = c2; break; }
+        }
+    }
+    V3 anchor_axis(1.0, 0.0, 0.0);
+    V3 anchor_w = V3(0.0, 0.0, 1.0).cross(st.R[anchor_kf] * anchor_axis);
+    if (anchor_w.norm() < 0.2) {
+        anchor_axis = V3(0.0, 1.0, 0.0);
+        anchor_w = V3(0.0, 0.0, 1.0).cross(st.R[anchor_kf] * anchor_axis);
+    }
+    anchor_w.normalize();
 
     cerr << "FLEX_VIBA loaded N=" << N << " P=" << P << " O=" << O << " I=" << I_cnt
          << (has_imu1 ? (" I1=" + to_string(imu1.size())) : "")
          << " C=" << C << " B_fac=" << fixed << setprecision(4) << B_fac
-         << " g0=[" << st.g.transpose() << "]" << endl;
+         << " anchor_kf=" << anchor_kf << " g=[0,0,-9.8065] (4-DOF gauge)" << endl;
 
     // Variable layout in reduced system:
     //   Keyframes: 0 .. 9*N - 1  (kf i: [dtheta(3), dp(3), dv(3)] at 9*i)
     //   Chunks:    9*N .. 9*N + CH_STRIDE*C - 1  (chunk k: [bg(3), ba(3), dphi01(3), dt01(3), df0(1), df1(1), (opt: bg1(3), ba1(3))])
     //   Globals:   OFF_GL .. +DIM_GL-1 ([g(3), mg(9), ar(3), sc(6), tm(2), (opt: mg1(9), ar1(3), sc1(6), tm1(2))])
     const int CH_STRIDE = has_imu1 ? 20 : 14;
-    const int DIM_GL = has_imu1 ? 43 : 23;
+    const int DIM_GL_BASE = has_imu1 ? 55 : 29;
+    const int DIM_GL = DIM_GL_BASE + (has_cam2 ? 7 : 0);
     const int OFF_KF = 0;
     const int OFF_CH = 9 * N;
     const int OFF_GL = OFF_CH + CH_STRIDE * C;
@@ -870,11 +1068,26 @@ int main(int argc, char **argv) {
     const int AR1_OFF = OFF_GL + 32;
     const int SC1_OFF = OFF_GL + 35;
     const int TM1_OFF = OFF_GL + 41;
+    const int TH0_OFF = OFF_GL + (has_imu1 ? 43 : 23);
+    const int TH1_OFF = OFF_GL + 49;
+    const int C2R_OFF = OFF_GL + DIM_GL_BASE;
+    const int C2T_OFF = OFF_GL + DIM_GL_BASE + 3;
+    const int C2F_OFF = OFF_GL + DIM_GL_BASE + 6;
 
-    // Initial velocities saved for mild prior on v0
+    // Precompute 2-exponential thermal basis increments dphi1[k], dphi2[k] for chunk transitions (k-1 -> k)
+    vector<double> dphi1(C, 0.0), dphi2(C, 0.0);
+    for (int k = 1; k < C; k++) {
+        double t_prev = (k - 1) * cfg.chunk_dt;
+        double t_cur  = k * cfg.chunk_dt;
+        dphi1[k] = (1.0 - exp(-t_cur / 150.0)) - (1.0 - exp(-t_prev / 150.0));
+        dphi2[k] = (1.0 - exp(-t_cur / 600.0)) - (1.0 - exp(-t_prev / 600.0));
+    }
+
+    // Initial velocities & mid-walk anchor saved for 4-DOF gauge
     V3 v0_init = st.v[0];
-    M3 R0_init = st.R[0];
-    V3 p0_init = st.p[0];
+    M3 R_anc_init = st.R[anchor_kf];
+    V3 p_anc_init = st.p[anchor_kf];
+    (void)R_anc_init;
 
     // Helper: group observations by landmark
     auto build_lm_obs = [&](int num_P, const vector<Obs> &cur_obs) {
@@ -937,10 +1150,12 @@ int main(int argc, char **argv) {
                 const Obs &o = cur_obs[oidx];
                 int i = o.kf, c = o.cam, k = ci[i];
                 push_u(kf_pose_off(i), 6);
-                if (!freeze_calib && cfg.enable_stereo_flex && c == 1)
+                if (!freeze_calib && cfg.enable_stereo_flex && (c == flex_cam || c == 2))
                     push_u(ch_r01_off(k), 6);
+                if (!freeze_calib && c == 2)
+                    push_u(C2R_OFF, 6);
                 if (!freeze_calib && cfg.enable_focal)
-                    push_u(ch_foc_off(k) + c, 1);
+                    push_u(c == 2 ? C2F_OFF : (ch_foc_off(k) + c), 1);
             }
             for (size_t a = 0; a < vlist.size(); a++)
                 for (size_t b = 0; b <= a; b++)
@@ -989,12 +1204,29 @@ int main(int argc, char **argv) {
                 mark_block(ch_r01_off(k), 3, ch_r01_off(k), 3);
                 mark_block(ch_t01_off(k), 3, ch_t01_off(k), 3);
             }
+            if (!freeze_calib && cfg.enable_focal && cfg.focal_eq_sig > 0.0) {
+                mark_block(ch_foc_off(k), 2, ch_foc_off(k), 2);
+            }
             if (k > 0) {
                 mark_block(ch_bg_off(k), 3, ch_bg_off(k - 1), 3);
                 mark_block(ch_ba_off(k), 3, ch_ba_off(k - 1), 3);
+                if (k > 1 && cfg.bg_curv > 0.0) {
+                    mark_block(ch_bg_off(k), 3, ch_bg_off(k - 2), 3);
+                    if (has_imu1) mark_block(ch_bg1_off(k), 3, ch_bg1_off(k - 2), 3);
+                }
+                if (!freeze_calib && cfg.enable_thermal) {
+                    mark_block(TH0_OFF, 6, ch_bg_off(k - 1), 3);
+                    mark_block(TH0_OFF, 6, ch_bg_off(k), 3);
+                    mark_block(TH0_OFF, 6, TH0_OFF, 6);
+                }
                 if (has_imu1) {
                     mark_block(ch_bg1_off(k), 3, ch_bg1_off(k - 1), 3);
                     mark_block(ch_ba1_off(k), 3, ch_ba1_off(k - 1), 3);
+                    if (!freeze_calib && cfg.enable_thermal) {
+                        mark_block(TH1_OFF, 6, ch_bg1_off(k - 1), 3);
+                        mark_block(TH1_OFF, 6, ch_bg1_off(k), 3);
+                        mark_block(TH1_OFF, 6, TH1_OFF, 6);
+                    }
                 }
                 if (!freeze_calib && cfg.enable_stereo_flex) {
                     mark_block(ch_r01_off(k), 3, ch_r01_off(k - 1), 3);
@@ -1005,8 +1237,15 @@ int main(int argc, char **argv) {
                 }
             }
         }
-        if (!freeze_calib) mark_block(G_OFF, 3, G_OFF, 3);
-        mark_block(kf_pose_off(0), 6, kf_pose_off(0), 6);
+        if (!freeze_calib) {
+            mark_block(G_OFF, 3, G_OFF, 3);
+            if (has_cam2) {
+                mark_block(C2R_OFF, 3, C2R_OFF, 3);
+                mark_block(C2T_OFF, 3, C2T_OFF, 3);
+                mark_block(C2F_OFF, 1, C2F_OFF, 1);
+            }
+        }
+        mark_block(kf_pose_off(anchor_kf), 6, kf_pose_off(anchor_kf), 6);
 
         // Deduplicate per column and build CSC directly
         Eigen::SparseMatrix<double> M(DIM_RED, DIM_RED);
@@ -1027,6 +1266,9 @@ int main(int argc, char **argv) {
 
     // Helper: evaluate total cost & optionally fill FastCSC values directly (zero sorting!)
     int last_imu_acc_dw = 0, last_imu_gyr_dw = 0;
+    double last_imu0_cost = 0.0, last_imu1_cost = 0.0;
+    double last_imu0_g = 0.0, last_imu0_a = 0.0, last_imu1_g = 0.0, last_imu1_a = 0.0;
+    double last_pri_bias = 0.0, last_pri_extr = 0.0, last_pri_foc = 0.0, last_pri_gl = 0.0;
     auto evaluate_and_linearize = [&](
         const State &S,
         const vector<Obs> &cur_obs,
@@ -1100,12 +1342,13 @@ int main(int argc, char **argv) {
                     int i = o.kf, c = o.cam, k = ci[i];
                     V3 pb = S.R[i].transpose() * (S.X[j] - S.p[i]);
                     V3 p0 = RB0.transpose() * (pb - tB0);
-                    V3 pc = (c == 0) ? p0 : (S.R01[k].transpose() * (p0 - S.t01[k]));
+                    V3 p_flex = (c == rigid_cam) ? p0 : (S.R01[k].transpose() * (p0 - S.t01[k]));
+                    V3 pc = (c == 2) ? (S.R_f2.transpose() * (p_flex - S.t_f2)) : p_flex;
                     double z = pc.z();
                     const double z0 = (cam_model == 0) ? 0.05 : 0.02;
                     const double z1 = (cam_model == 0) ? 0.20 : 0.10;
                     const double dz_c = z1 - z0;
-                    double f = S.foc[k][c];
+                    double f = (c == 2) ? S.foc2 : S.foc[k][c];
                     double fy = f * aspect[c];
                     bool behind = (z < z1);
                     double z_eff = z, dz_eff = 1.0, zn = 0.0, dzn_dz = 0.0;
@@ -1132,7 +1375,10 @@ int main(int argc, char **argv) {
 
                     if (!build_system) continue;
 
-                    M3 RBc = (c == 0) ? RB0 : (RB0 * S.R01[k]);
+                    M3 RBc = (c == rigid_cam) ? RB0 : ((c == 2) ? M3(RB0 * S.R01[k] * S.R_f2) : M3(RB0 * S.R01[k]));
+                    bool do_flex = (!freeze_calib && cfg.enable_stereo_flex && (c == flex_cam || c == 2));
+                    bool do_c2   = (!freeze_calib && c == 2);
+                    bool do_foc  = (!freeze_calib && cfg.enable_focal);
                     if (!behind) {
                         V2 r = r3.head<2>();
                         M23 Dpc;
@@ -1154,11 +1400,11 @@ int main(int argc, char **argv) {
                         Eigen::Matrix<double, 6, 6> Hpp = w * (Jpose.transpose() * Jpose);
                         csc->add_sym_block(vals, kf_pose_off(i), kf_pose_off(i), Hpp);
 
-                        bool do_flex = (!freeze_calib && cfg.enable_stereo_flex && c == 1);
                         M26 Jext;
                         if (do_flex) {
-                            Jext.leftCols<3>().noalias() = Dpc * skew(pc);
-                            Jext.rightCols<3>().noalias() = -Dpc * S.R01[k].transpose();
+                            M23 Dpf = (c == 2) ? (Dpc * S.R_f2.transpose()).eval() : Dpc;
+                            Jext.leftCols<3>().noalias() = Dpf * skew(p_flex);
+                            Jext.rightCols<3>().noalias() = -Dpf * S.R01[k].transpose();
                             int ie = get_var_idx(ch_r01_off(k), 6);
                             Hlx_list[ie].noalias() += w * (Jl.transpose() * Jext);
                             t_rhs[tid].segment<6>(ch_r01_off(k)).noalias() -= w * (Jext.transpose() * r);
@@ -1168,10 +1414,26 @@ int main(int argc, char **argv) {
                             csc->add_sym_block(vals, ch_r01_off(k), kf_pose_off(i), Hep);
                         }
 
-                        bool do_foc = (!freeze_calib && cfg.enable_focal);
+                        M26 Jc2;
+                        if (do_c2) {
+                            Jc2.leftCols<3>().noalias() = Dpc * skew(pc);
+                            Jc2.rightCols<3>().noalias() = -Dpc * S.R_f2.transpose();
+                            int ic2 = get_var_idx(C2R_OFF, 6);
+                            Hlx_list[ic2].noalias() += w * (Jl.transpose() * Jc2);
+                            t_rhs[tid].segment<6>(C2R_OFF).noalias() -= w * (Jc2.transpose() * r);
+                            Eigen::Matrix<double, 6, 6> Hcc = w * (Jc2.transpose() * Jc2);
+                            csc->add_sym_block(vals, C2R_OFF, C2R_OFF, Hcc);
+                            Eigen::Matrix<double, 6, 6> Hcp = w * (Jc2.transpose() * Jpose);
+                            csc->add_sym_block(vals, C2R_OFF, kf_pose_off(i), Hcp);
+                            if (do_flex) {
+                                Eigen::Matrix<double, 6, 6> Hce = w * (Jc2.transpose() * Jext);
+                                csc->add_sym_block(vals, C2R_OFF, ch_r01_off(k), Hce);
+                            }
+                        }
+
                         if (do_foc) {
                             V2 Jf(xn, aspect[c] * yn);
-                            int f_off = ch_foc_off(k) + c;
+                            int f_off = (c == 2) ? C2F_OFF : (ch_foc_off(k) + c);
                             int ifoc = get_var_idx(f_off, 1);
                             Hlx_list[ifoc].noalias() += w * (Jl.transpose() * Jf);
                             t_rhs[tid][f_off] -= w * Jf.dot(r);
@@ -1181,6 +1443,10 @@ int main(int argc, char **argv) {
                             if (do_flex) {
                                 Eigen::Matrix<double, 1, 6> Hfe = w * (Jf.transpose() * Jext);
                                 csc->add_sym_block(vals, f_off, ch_r01_off(k), Hfe);
+                            }
+                            if (do_c2) {
+                                Eigen::Matrix<double, 1, 6> Hfc = w * (Jf.transpose() * Jc2);
+                                csc->add_sym_block(vals, f_off, C2R_OFF, Hfc);
                             }
                         }
                     } else {
@@ -1207,11 +1473,11 @@ int main(int argc, char **argv) {
                         Eigen::Matrix<double, 6, 6> Hpp = w * (Jpose3.transpose() * Jpose3);
                         csc->add_sym_block(vals, kf_pose_off(i), kf_pose_off(i), Hpp);
 
-                        bool do_flex = (!freeze_calib && cfg.enable_stereo_flex && c == 1);
                         Eigen::Matrix<double, 3, 6> Jext3;
                         if (do_flex) {
-                            Jext3.leftCols<3>().noalias() = Dpc3 * skew(pc);
-                            Jext3.rightCols<3>().noalias() = -Dpc3 * S.R01[k].transpose();
+                            M3 Dpf3 = (c == 2) ? (Dpc3 * S.R_f2.transpose()).eval() : Dpc3;
+                            Jext3.leftCols<3>().noalias() = Dpf3 * skew(p_flex);
+                            Jext3.rightCols<3>().noalias() = -Dpf3 * S.R01[k].transpose();
                             int ie = get_var_idx(ch_r01_off(k), 6);
                             Hlx_list[ie].noalias() += w * (Jl3.transpose() * Jext3);
                             t_rhs[tid].segment<6>(ch_r01_off(k)).noalias() -= w * (Jext3.transpose() * r3);
@@ -1221,10 +1487,26 @@ int main(int argc, char **argv) {
                             csc->add_sym_block(vals, ch_r01_off(k), kf_pose_off(i), Hep);
                         }
 
-                        bool do_foc = (!freeze_calib && cfg.enable_focal);
+                        Eigen::Matrix<double, 3, 6> Jc2_3;
+                        if (do_c2) {
+                            Jc2_3.leftCols<3>().noalias() = Dpc3 * skew(pc);
+                            Jc2_3.rightCols<3>().noalias() = -Dpc3 * S.R_f2.transpose();
+                            int ic2 = get_var_idx(C2R_OFF, 6);
+                            Hlx_list[ic2].noalias() += w * (Jl3.transpose() * Jc2_3);
+                            t_rhs[tid].segment<6>(C2R_OFF).noalias() -= w * (Jc2_3.transpose() * r3);
+                            Eigen::Matrix<double, 6, 6> Hcc = w * (Jc2_3.transpose() * Jc2_3);
+                            csc->add_sym_block(vals, C2R_OFF, C2R_OFF, Hcc);
+                            Eigen::Matrix<double, 6, 6> Hcp = w * (Jc2_3.transpose() * Jpose3);
+                            csc->add_sym_block(vals, C2R_OFF, kf_pose_off(i), Hcp);
+                            if (do_flex) {
+                                Eigen::Matrix<double, 6, 6> Hce = w * (Jc2_3.transpose() * Jext3);
+                                csc->add_sym_block(vals, C2R_OFF, ch_r01_off(k), Hce);
+                            }
+                        }
+
                         if (do_foc) {
                             V3 Jf3(xn, aspect[c] * yn, zn);
-                            int f_off = ch_foc_off(k) + c;
+                            int f_off = (c == 2) ? C2F_OFF : (ch_foc_off(k) + c);
                             int ifoc = get_var_idx(f_off, 1);
                             Hlx_list[ifoc].noalias() += w * (Jl3.transpose() * Jf3);
                             t_rhs[tid][f_off] -= w * Jf3.dot(r3);
@@ -1234,6 +1516,10 @@ int main(int argc, char **argv) {
                             if (do_flex) {
                                 Eigen::Matrix<double, 1, 6> Hfe = w * (Jf3.transpose() * Jext3);
                                 csc->add_sym_block(vals, f_off, ch_r01_off(k), Hfe);
+                            }
+                            if (do_c2) {
+                                Eigen::Matrix<double, 1, 6> Hfc = w * (Jf3.transpose() * Jc2_3);
+                                csc->add_sym_block(vals, f_off, C2R_OFF, Hfc);
                             }
                         }
                     }
@@ -1288,7 +1574,8 @@ int main(int argc, char **argv) {
 
         // IMU factors (split robust loss on gyro rR vs accel [rv, rp] for moving-platform resilience)
         int imu_acc_dw_cnt = 0, imu_gyr_dw_cnt = 0;
-        auto eval_imu_robust = [&](const V9 &r, double &w_g, double &w_a) {
+        double cur_ig0 = 0.0, cur_ia0 = 0.0, cur_ig1 = 0.0, cur_ia1 = 0.0;
+        auto eval_imu_robust = [&](const V9 &r, double &w_g, double &w_a, bool is_imu1, bool force_cauchy = false) {
             double e2_g = r.head<3>().squaredNorm();
             double e2_a = r.tail<6>().squaredNorm();
             double rho_g = 0.5 * e2_g;
@@ -1301,11 +1588,13 @@ int main(int argc, char **argv) {
                 if (w_g < 0.999) imu_gyr_dw_cnt++;
             }
             if (cfg.imu_acc_huber > 0.0) {
-                int amode = (loss_mode == 1 && cfg.imu_cauchy) ? 1 : 0;
-                double da = (loss_mode == 0) ? (2.0 * cfg.imu_acc_huber) : cfg.imu_acc_huber;
+                int amode = ((loss_mode == 1 && cfg.imu_cauchy) || force_cauchy) ? 1 : 0;
+                double da = (loss_mode == 0 && !force_cauchy) ? (2.0 * cfg.imu_acc_huber) : cfg.imu_acc_huber;
                 robust_rho_w(e2_a, amode, da, rho_a, w_a);
                 if (w_a < 0.999) imu_acc_dw_cnt++;
             }
+            if (is_imu1) { cur_ig1 += rho_g; cur_ia1 += rho_a; }
+            else { cur_ig0 += rho_g; cur_ia0 += rho_a; }
             imu_cost_out += rho_g + rho_a;
         };
         auto scale_imu_system = [&](V9 &r, vector<Eigen::MatrixXd> &Js, double w_g, double w_a) {
@@ -1349,46 +1638,65 @@ int main(int argc, char **argv) {
             V3 rv = RiT * dv_w - dv_hat;
             V3 rp = RiT * dp_w - dp_hat;
 
-            double inv_sR = 1.0 / (cfg.sigma_g * sqrt(dt));
-            double inv_sv = 1.0 / (cfg.sigma_a * sqrt(dt));
-            double inv_sp = 1.0 / (cfg.sigma_a * dt * sqrt(dt / 3.0));
+            // v5.2 Newtonian Moving-Cabin: keep IMU at full 1.0x weight (Newton's 2nd Law holds
+            // inside a moving tram/train; only static cabin visual observations are decoupled above).
+            double sa_eff = cfg.sigma_a;
+            M9 W = M9::Zero();
+            if (cfg.diag_imu_cov) {
+                W.block<3, 3>(0, 0) = M3::Identity() / (cfg.sigma_g * sqrt(dt));
+                W.block<3, 3>(3, 3) = M3::Identity() / (sa_eff * sqrt(dt));
+                W.block<3, 3>(6, 6) = M3::Identity() / (sa_eff * dt * sqrt(dt / 3.0));
+            } else {
+                M9 Sig = (cfg.sigma_g * cfg.sigma_g) * z.cov_g + (sa_eff * sa_eff) * z.cov_a;
+                Sig = 0.5 * (Sig + Sig.transpose());
+                Sig.diagonal().array() += 1e-18;
+                Eigen::LLT<M9> llt(Sig);
+                if (llt.info() == Eigen::Success) {
+                    W = llt.matrixL().solve(M9::Identity());
+                } else {
+                    W.block<3, 3>(0, 0) = M3::Identity() / (cfg.sigma_g * sqrt(dt));
+                    W.block<3, 3>(3, 3) = M3::Identity() / (sa_eff * sqrt(dt));
+                    W.block<3, 3>(6, 6) = M3::Identity() / (sa_eff * dt * sqrt(dt / 3.0));
+                }
+            }
 
-            V9 r;
-            r.segment<3>(0) = rR * inv_sR;
-            r.segment<3>(3) = rv * inv_sv;
-            r.segment<3>(6) = rp * inv_sp;
+            V9 r_raw;
+            r_raw.segment<3>(0) = rR;
+            r_raw.segment<3>(3) = rv;
+            r_raw.segment<3>(6) = rp;
+            V9 r = W * r_raw;
             double w_g = 1.0, w_a = 1.0;
-            eval_imu_robust(r, w_g, w_a);
+            eval_imu_robust(r, w_g, w_a, false, false);
 
             if (!build_system) continue;
 
             M3 JrI = JrInvSO3(rR);
             M3 E_RT = E_R.transpose();
             Eigen::Matrix<double, 9, 6> J_xi = Eigen::Matrix<double, 9, 6>::Zero();
-            J_xi.block<3, 3>(0, 0) = (-JrI * S.R[i + 1].transpose() * S.R[i]) * inv_sR;
-            J_xi.block<3, 3>(3, 0) = skew(RiT * dv_w) * inv_sv;
-            J_xi.block<3, 3>(6, 0) = skew(RiT * dp_w) * inv_sp;
-            J_xi.block<3, 3>(6, 3) = -RiT * inv_sp;
+            J_xi.block<3, 3>(0, 0) = -JrI * S.R[i + 1].transpose() * S.R[i];
+            J_xi.block<3, 3>(3, 0) = skew(RiT * dv_w);
+            J_xi.block<3, 3>(6, 0) = skew(RiT * dp_w);
+            J_xi.block<3, 3>(6, 3) = -RiT;
 
             Eigen::Matrix<double, 9, 3> J_vi = Eigen::Matrix<double, 9, 3>::Zero();
-            J_vi.block<3, 3>(3, 0) = -RiT * inv_sv;
-            J_vi.block<3, 3>(6, 0) = -RiT * dt * inv_sp;
+            J_vi.block<3, 3>(3, 0) = -RiT;
+            J_vi.block<3, 3>(6, 0) = -RiT * dt;
 
             Eigen::Matrix<double, 9, 6> J_xj = Eigen::Matrix<double, 9, 6>::Zero();
-            J_xj.block<3, 3>(0, 0) = JrI * inv_sR;
-            J_xj.block<3, 3>(6, 3) = RiT * inv_sp;
+            J_xj.block<3, 3>(0, 0) = JrI;
+            J_xj.block<3, 3>(6, 3) = RiT;
 
             Eigen::Matrix<double, 9, 3> J_vj = Eigen::Matrix<double, 9, 3>::Zero();
-            J_vj.block<3, 3>(3, 0) = RiT * inv_sv;
+            J_vj.block<3, 3>(3, 0) = RiT;
 
             Eigen::Matrix<double, 9, 3> J_bg = Eigen::Matrix<double, 9, 3>::Zero();
-            J_bg.block<3, 3>(0, 0) = (-JrI * E_RT * z.J_R_bg) * inv_sR;
-            J_bg.block<3, 3>(3, 0) = -z.J_v_bg * inv_sv;
-            J_bg.block<3, 3>(6, 0) = -z.J_p_bg * inv_sp;
+            J_bg.block<3, 3>(0, 0) = -JrI * E_RT * z.J_R_bg;
+            J_bg.block<3, 3>(3, 0) = -z.J_v_bg;
+            J_bg.block<3, 3>(6, 0) = -z.J_p_bg;
 
             Eigen::Matrix<double, 9, 3> J_ba = Eigen::Matrix<double, 9, 3>::Zero();
-            J_ba.block<3, 3>(3, 0) = -z.J_v_ba * inv_sv;
-            J_ba.block<3, 3>(6, 0) = -z.J_p_ba * inv_sp;
+            J_ba.block<3, 3>(3, 0) = -z.J_v_ba;
+            J_ba.block<3, 3>(6, 0) = -z.J_p_ba;
 
             vector<VarSlice> vars = {
                 {kf_pose_off(i), 6}, {kf_vel_off(i), 3},
@@ -1398,42 +1706,38 @@ int main(int argc, char **argv) {
             vector<Eigen::MatrixXd> Js = {J_xi, J_vi, J_xj, J_vj, J_bg, J_ba};
 
             if (!freeze_calib) {
-                Eigen::Matrix<double, 9, 3> J_g = Eigen::Matrix<double, 9, 3>::Zero();
-                J_g.block<3, 3>(3, 0) = -RiT * dt * inv_sv;
-                J_g.block<3, 3>(6, 0) = -0.5 * RiT * (dt * dt) * inv_sp;
-                vars.push_back({G_OFF, 3});
-                Js.push_back(J_g);
-
+                // Gravity is fixed to [0, 0, -9.8065] (4-DOF VI-BA gauge: roll/pitch fixed globally by gravity)
                 if (cfg.enable_gyro_mat) {
                     Eigen::Matrix<double, 9, 9> J_mg = Eigen::Matrix<double, 9, 9>::Zero();
-                    J_mg.block<3, 9>(0, 0) = (-JrI * E_RT * z.J_R_mg) * inv_sR;
-                    J_mg.block<3, 9>(3, 0) = -z.J_v_mg * inv_sv;
-                    J_mg.block<3, 9>(6, 0) = -z.J_p_mg * inv_sp;
+                    J_mg.block<3, 9>(0, 0) = -JrI * E_RT * z.J_R_mg;
+                    J_mg.block<3, 9>(3, 0) = -z.J_v_mg;
+                    J_mg.block<3, 9>(6, 0) = -z.J_p_mg;
                     vars.push_back({MG_OFF, 9});
                     Js.push_back(J_mg);
                 }
                 if (cfg.enable_acc_cal) {
                     Eigen::Matrix<double, 9, 3> J_ar = Eigen::Matrix<double, 9, 3>::Zero();
-                    J_ar.block<3, 3>(3, 0) = -z.J_v_ar * inv_sv;
-                    J_ar.block<3, 3>(6, 0) = -z.J_p_ar * inv_sp;
+                    J_ar.block<3, 3>(3, 0) = -z.J_v_ar;
+                    J_ar.block<3, 3>(6, 0) = -z.J_p_ar;
                     vars.push_back({AR_OFF, 3});
                     Js.push_back(J_ar);
 
                     Eigen::Matrix<double, 9, 6> J_sc = Eigen::Matrix<double, 9, 6>::Zero();
-                    J_sc.block<3, 6>(3, 0) = -z.J_v_sc * inv_sv;
-                    J_sc.block<3, 6>(6, 0) = -z.J_p_sc * inv_sp;
+                    J_sc.block<3, 6>(3, 0) = -z.J_v_sc;
+                    J_sc.block<3, 6>(6, 0) = -z.J_p_sc;
                     vars.push_back({SC_OFF, 6});
                     Js.push_back(J_sc);
                 }
                 if (cfg.enable_time) {
                     Eigen::Matrix<double, 9, 2> J_tm = Eigen::Matrix<double, 9, 2>::Zero();
-                    J_tm.block<3, 2>(0, 0) = (-JrI * E_RT * z.J_R_tm) * inv_sR;
-                    J_tm.block<3, 2>(3, 0) = -z.J_v_tm * inv_sv;
-                    J_tm.block<3, 2>(6, 0) = -z.J_p_tm * inv_sp;
+                    J_tm.block<3, 2>(0, 0) = -JrI * E_RT * z.J_R_tm;
+                    J_tm.block<3, 2>(3, 0) = -z.J_v_tm;
+                    J_tm.block<3, 2>(6, 0) = -z.J_p_tm;
                     vars.push_back({TM_OFF, 2});
                     Js.push_back(J_tm);
                 }
             }
+            for (auto &J : Js) J = W * J;
             scale_imu_system(r, Js, w_g, w_a);
             add_factor_fast(*csc, S_vals_out, rhs, vars, Js, r);
         }
@@ -1441,6 +1745,7 @@ int main(int argc, char **argv) {
         // Secondary IMU (imu-left) factors with exact rigid-body lever-arm kinematics:
         //   R_L = R_B * R_BL_fac,  p_L = p_B + R_B * t_BL,  v_L = v_B + R_B * (omega_B x t_BL)
         //   (Residual inter-IMU misalignment is cleanly absorbed by mg1 skew + ar1, zero gauge overlap!)
+        double imu0_c_local = imu_cost_out;
         if (has_imu1 && (int)preints1.size() == N - 1) {
             M3 RBLT = R_BL_fac.transpose();
             for (int i = 0; i < N - 1; i++) {
@@ -1480,16 +1785,33 @@ int main(int argc, char **argv) {
                 V3 qp = wp - t_BL - ui * dt;
                 V3 rp = RBLT * qp - dp_hat;
 
-                double inv_sR = 1.0 / (cfg.sigma_g1 * sqrt(dt));
-                double inv_sv = 1.0 / (cfg.sigma_a1 * sqrt(dt));
-                double inv_sp = 1.0 / (cfg.sigma_a1 * dt * sqrt(dt / 3.0));
+                double sa1_eff = cfg.sigma_a1;
+                M9 W1 = M9::Zero();
+                if (cfg.diag_imu_cov) {
+                    W1.block<3, 3>(0, 0) = M3::Identity() / (cfg.sigma_g1 * sqrt(dt));
+                    W1.block<3, 3>(3, 3) = M3::Identity() / (sa1_eff * sqrt(dt));
+                    W1.block<3, 3>(6, 6) = M3::Identity() / (sa1_eff * dt * sqrt(dt / 3.0));
+                } else {
+                    M9 Sig1 = (cfg.sigma_g1 * cfg.sigma_g1) * z.cov_g + (sa1_eff * sa1_eff) * z.cov_a;
+                    Sig1 = 0.5 * (Sig1 + Sig1.transpose());
+                    Sig1.diagonal().array() += 1e-18;
+                    Eigen::LLT<M9> llt1(Sig1);
+                    if (llt1.info() == Eigen::Success) {
+                        W1 = llt1.matrixL().solve(M9::Identity());
+                    } else {
+                        W1.block<3, 3>(0, 0) = M3::Identity() / (cfg.sigma_g1 * sqrt(dt));
+                        W1.block<3, 3>(3, 3) = M3::Identity() / (sa1_eff * sqrt(dt));
+                        W1.block<3, 3>(6, 6) = M3::Identity() / (sa1_eff * dt * sqrt(dt / 3.0));
+                    }
+                }
 
-                V9 r;
-                r.segment<3>(0) = rR * inv_sR;
-                r.segment<3>(3) = rv * inv_sv;
-                r.segment<3>(6) = rp * inv_sp;
+                V9 r_raw;
+                r_raw.segment<3>(0) = rR;
+                r_raw.segment<3>(3) = rv;
+                r_raw.segment<3>(6) = rp;
+                V9 r = W1 * r_raw;
                 double w_g1 = 1.0, w_a1 = 1.0;
-                eval_imu_robust(r, w_g1, w_a1);
+                eval_imu_robust(r, w_g1, w_a1, true, false);
 
                 if (!build_system) continue;
 
@@ -1498,32 +1820,32 @@ int main(int argc, char **argv) {
                 M3 R_rel = RiT * S.R[i + 1];
 
                 Eigen::Matrix<double, 9, 6> J_xi = Eigen::Matrix<double, 9, 6>::Zero();
-                J_xi.block<3, 3>(0, 0) = (-JrI * RBLT * R_rel.transpose()) * inv_sR;
-                J_xi.block<3, 3>(3, 0) = (RBLT * skew(wv)) * inv_sv;
-                J_xi.block<3, 3>(6, 0) = (RBLT * skew(wp)) * inv_sp;
-                J_xi.block<3, 3>(6, 3) = -R_LiT * inv_sp;
+                J_xi.block<3, 3>(0, 0) = -JrI * RBLT * R_rel.transpose();
+                J_xi.block<3, 3>(3, 0) = RBLT * skew(wv);
+                J_xi.block<3, 3>(6, 0) = RBLT * skew(wp);
+                J_xi.block<3, 3>(6, 3) = -R_LiT;
 
                 Eigen::Matrix<double, 9, 3> J_vi = Eigen::Matrix<double, 9, 3>::Zero();
-                J_vi.block<3, 3>(3, 0) = -R_LiT * inv_sv;
-                J_vi.block<3, 3>(6, 0) = -R_LiT * dt * inv_sp;
+                J_vi.block<3, 3>(3, 0) = -R_LiT;
+                J_vi.block<3, 3>(6, 0) = -R_LiT * dt;
 
                 Eigen::Matrix<double, 9, 6> J_xj = Eigen::Matrix<double, 9, 6>::Zero();
-                J_xj.block<3, 3>(0, 0) = (JrI * RBLT) * inv_sR;
-                J_xj.block<3, 3>(3, 0) = (-RBLT * R_rel * skew(uj)) * inv_sv;
-                J_xj.block<3, 3>(6, 0) = (-RBLT * R_rel * skew(t_BL)) * inv_sp;
-                J_xj.block<3, 3>(6, 3) = R_LiT * inv_sp;
+                J_xj.block<3, 3>(0, 0) = JrI * RBLT;
+                J_xj.block<3, 3>(3, 0) = -RBLT * R_rel * skew(uj);
+                J_xj.block<3, 3>(6, 0) = -RBLT * R_rel * skew(t_BL);
+                J_xj.block<3, 3>(6, 3) = R_LiT;
 
                 Eigen::Matrix<double, 9, 3> J_vj = Eigen::Matrix<double, 9, 3>::Zero();
-                J_vj.block<3, 3>(3, 0) = R_LiT * inv_sv;
+                J_vj.block<3, 3>(3, 0) = R_LiT;
 
                 Eigen::Matrix<double, 9, 3> J_bg = Eigen::Matrix<double, 9, 3>::Zero();
-                J_bg.block<3, 3>(0, 0) = (-JrI * E_RT * z.J_R_bg) * inv_sR;
-                J_bg.block<3, 3>(3, 0) = -z.J_v_bg * inv_sv;
-                J_bg.block<3, 3>(6, 0) = -z.J_p_bg * inv_sp;
+                J_bg.block<3, 3>(0, 0) = -JrI * E_RT * z.J_R_bg;
+                J_bg.block<3, 3>(3, 0) = -z.J_v_bg;
+                J_bg.block<3, 3>(6, 0) = -z.J_p_bg;
 
                 Eigen::Matrix<double, 9, 3> J_ba = Eigen::Matrix<double, 9, 3>::Zero();
-                J_ba.block<3, 3>(3, 0) = -z.J_v_ba * inv_sv;
-                J_ba.block<3, 3>(6, 0) = -z.J_p_ba * inv_sp;
+                J_ba.block<3, 3>(3, 0) = -z.J_v_ba;
+                J_ba.block<3, 3>(6, 0) = -z.J_p_ba;
 
                 vector<VarSlice> vars = {
                     {kf_pose_off(i), 6}, {kf_vel_off(i), 3},
@@ -1533,42 +1855,38 @@ int main(int argc, char **argv) {
                 vector<Eigen::MatrixXd> Js = {J_xi, J_vi, J_xj, J_vj, J_bg, J_ba};
 
                 if (!freeze_calib) {
-                    Eigen::Matrix<double, 9, 3> J_g = Eigen::Matrix<double, 9, 3>::Zero();
-                    J_g.block<3, 3>(3, 0) = -R_LiT * dt * inv_sv;
-                    J_g.block<3, 3>(6, 0) = -0.5 * R_LiT * (dt * dt) * inv_sp;
-                    vars.push_back({G_OFF, 3});
-                    Js.push_back(J_g);
-
+                    // Gravity fixed to [0, 0, -9.8065] (4-DOF gauge)
                     if (cfg.enable_gyro_mat) {
                         Eigen::Matrix<double, 9, 9> J_mg = Eigen::Matrix<double, 9, 9>::Zero();
-                        J_mg.block<3, 9>(0, 0) = (-JrI * E_RT * z.J_R_mg) * inv_sR;
-                        J_mg.block<3, 9>(3, 0) = -z.J_v_mg * inv_sv;
-                        J_mg.block<3, 9>(6, 0) = -z.J_p_mg * inv_sp;
+                        J_mg.block<3, 9>(0, 0) = -JrI * E_RT * z.J_R_mg;
+                        J_mg.block<3, 9>(3, 0) = -z.J_v_mg;
+                        J_mg.block<3, 9>(6, 0) = -z.J_p_mg;
                         vars.push_back({MG1_OFF, 9});
                         Js.push_back(J_mg);
                     }
                     if (cfg.enable_acc_cal) {
                         Eigen::Matrix<double, 9, 3> J_ar = Eigen::Matrix<double, 9, 3>::Zero();
-                        J_ar.block<3, 3>(3, 0) = -z.J_v_ar * inv_sv;
-                        J_ar.block<3, 3>(6, 0) = -z.J_p_ar * inv_sp;
+                        J_ar.block<3, 3>(3, 0) = -z.J_v_ar;
+                        J_ar.block<3, 3>(6, 0) = -z.J_p_ar;
                         vars.push_back({AR1_OFF, 3});
                         Js.push_back(J_ar);
 
                         Eigen::Matrix<double, 9, 6> J_sc = Eigen::Matrix<double, 9, 6>::Zero();
-                        J_sc.block<3, 6>(3, 0) = -z.J_v_sc * inv_sv;
-                        J_sc.block<3, 6>(6, 0) = -z.J_p_sc * inv_sp;
+                        J_sc.block<3, 6>(3, 0) = -z.J_v_sc;
+                        J_sc.block<3, 6>(6, 0) = -z.J_p_sc;
                         vars.push_back({SC1_OFF, 6});
                         Js.push_back(J_sc);
                     }
                     if (cfg.enable_time) {
                         Eigen::Matrix<double, 9, 2> J_tm = Eigen::Matrix<double, 9, 2>::Zero();
-                        J_tm.block<3, 2>(0, 0) = (-JrI * E_RT * z.J_R_tm) * inv_sR;
-                        J_tm.block<3, 2>(3, 0) = -z.J_v_tm * inv_sv;
-                        J_tm.block<3, 2>(6, 0) = -z.J_p_tm * inv_sp;
+                        J_tm.block<3, 2>(0, 0) = -JrI * E_RT * z.J_R_tm;
+                        J_tm.block<3, 2>(3, 0) = -z.J_v_tm;
+                        J_tm.block<3, 2>(6, 0) = -z.J_p_tm;
                         vars.push_back({TM1_OFF, 2});
                         Js.push_back(J_tm);
                     }
                 }
+                for (auto &J : Js) J = W1 * J;
                 scale_imu_system(r, Js, w_g1, w_a1);
                 add_factor_fast(*csc, S_vals_out, rhs, vars, Js, r);
             }
@@ -1576,6 +1894,10 @@ int main(int argc, char **argv) {
 
         last_imu_acc_dw = imu_acc_dw_cnt;
         last_imu_gyr_dw = imu_gyr_dw_cnt;
+        last_imu0_cost = imu0_c_local;
+        last_imu1_cost = imu_cost_out - imu0_c_local;
+        last_imu0_g = cur_ig0; last_imu0_a = cur_ia0;
+        last_imu1_g = cur_ig1; last_imu1_a = cur_ia1;
 
         // Priors & Random Walks
         auto add_vec_prior = [&](int off, const Eigen::VectorXd &diff, double sig) {
@@ -1600,15 +1922,20 @@ int main(int argc, char **argv) {
         };
 
         {
-            V3 rR0 = logSO3(R0_init.transpose() * S.R[0]);
-            V3 rp0 = S.p[0] - p0_init;
+            // True 4-DOF VI-BA gauge at mid-walk anchor_kf: fixes p[anchor_kf] (3-DOF) + world-Z yaw (1-DOF),
+            // leaving roll & pitch 100% free to be observed globally by gravity g = [0, 0, -9.8065]!
             double invs = 1e4;
-            pri_cost_out += 0.5 * invs * invs * (rR0.squaredNorm() + rp0.squaredNorm());
+            V3 rp_anc = S.p[anchor_kf] - p_anc_init;
+            double r_yaw = invs * anchor_w.dot(S.R[anchor_kf] * anchor_axis);
+            pri_cost_out += 0.5 * (invs * invs * rp_anc.squaredNorm() + r_yaw * r_yaw);
             if (build_system) {
-                Eigen::Matrix<double, 6, 6> J = Eigen::Matrix<double, 6, 6>::Identity() * invs;
-                J.topLeftCorner<3, 3>() = JrInvSO3(rR0) * invs;
-                V6 r0; r0 << rR0 * invs, rp0 * invs;
-                add_factor_fast(*csc, S_vals_out, rhs, {{kf_pose_off(0), 6}}, {J}, r0);
+                V3 J_yaw = invs * anchor_axis.cross(S.R[anchor_kf].transpose() * anchor_w);
+                Eigen::Matrix<double, 4, 6> J4 = Eigen::Matrix<double, 4, 6>::Zero();
+                J4.block<1, 3>(0, 0) = J_yaw.transpose();
+                J4.block<3, 3>(1, 3) = M3::Identity() * invs;
+                Eigen::Matrix<double, 4, 1> r4;
+                r4 << r_yaw, rp_anc * invs;
+                add_factor_fast(*csc, S_vals_out, rhs, {{kf_pose_off(anchor_kf), 6}}, {J4}, r4);
             }
             add_vec_prior(kf_vel_off(0), S.v[0] - v0_init, 0.5);
         }
@@ -1621,22 +1948,84 @@ int main(int argc, char **argv) {
         double r01_prior_sig = 0.025 * sqrt((double)C);
         double t01_prior_sig = 0.005 * sqrt((double)C);
 
+        double pri_bias_acc = 0.0, pri_extr_acc = 0.0, pri_foc_acc = 0.0;
+        auto add_bg_therm_rw = [&](int off_prev, int off_cur, int th_off,
+                                   const V3 &b_prev, const V3 &b_cur, const V6 &th,
+                                   double dp1, double dp2, double sig) {
+            double invs = 1.0 / sig;
+            V3 diff = (b_cur - b_prev);
+            if (cfg.enable_thermal) diff -= dp1 * th.head<3>() + dp2 * th.tail<3>();
+            V3 r = diff * invs;
+            pri_cost_out += 0.5 * r.squaredNorm();
+            if (!build_system) return;
+            M3 I_s = M3::Identity() * invs;
+            if (!freeze_calib && cfg.enable_thermal) {
+                M36 J_th = M36::Zero();
+                J_th.leftCols<3>() = -dp1 * I_s;
+                J_th.rightCols<3>() = -dp2 * I_s;
+                add_factor_fast(*csc, S_vals_out, rhs,
+                                {{off_prev, 3}, {off_cur, 3}, {th_off, 6}},
+                                {-I_s, I_s, J_th}, r);
+            } else {
+                add_factor_fast(*csc, S_vals_out, rhs,
+                                {{off_prev, 3}, {off_cur, 3}},
+                                {-I_s, I_s}, r);
+            }
+        };
+        vector<uint8_t> cabin_ch(C, 0);
+        if (n_cabin_kfs > 0) {
+            for (int i = 0; i < N; i++) if (cabin_kf[i]) cabin_ch[ci[i]] = 1;
+        }
+        auto add_bg_curv = [&](int off0, int off1, int off2,
+                               const V3 &b0, const V3 &b1, const V3 &b2, double sig) {
+            double invs = 1.0 / sig;
+            V3 r = (b2 - 2.0 * b1 + b0) * invs;
+            pri_cost_out += 0.5 * r.squaredNorm();
+            if (!build_system) return;
+            M3 I_s = M3::Identity() * invs;
+            add_factor_fast(*csc, S_vals_out, rhs,
+                            {{off0, 3}, {off1, 3}, {off2, 3}},
+                            {I_s, -2.0 * I_s, I_s}, r);
+        };
         for (int k = 0; k < C; k++) {
-            add_vec_prior(ch_bg_off(k), S.bg[k], bg_prior_sig);
+            double pb_s = pri_cost_out;
+            if (cfg.enable_thermal) {
+                if (k == 0) add_vec_prior(ch_bg_off(0), S.bg[0], 0.008);
+            } else {
+                add_vec_prior(ch_bg_off(k), S.bg[k], bg_prior_sig);
+            }
             add_vec_prior(ch_ba_off(k), S.ba[k], ba_prior_sig);
             if (k > 0) {
-                add_diff_rw(ch_bg_off(k - 1), ch_bg_off(k), S.bg[k] - S.bg[k - 1], bg_step_sig);
-                add_diff_rw(ch_ba_off(k - 1), ch_ba_off(k), S.ba[k] - S.ba[k - 1], ba_step_sig);
-            }
-            if (has_imu1) {
-                add_vec_prior(ch_bg1_off(k), S.bg1[k], bg_prior_sig);
-                add_vec_prior(ch_ba1_off(k), S.ba1[k], ba_prior_sig);
-                if (k > 0) {
-                    add_diff_rw(ch_bg1_off(k - 1), ch_bg1_off(k), S.bg1[k] - S.bg1[k - 1], bg_step_sig);
-                    add_diff_rw(ch_ba1_off(k - 1), ch_ba1_off(k), S.ba1[k] - S.ba1[k - 1], ba_step_sig);
+                add_bg_therm_rw(ch_bg_off(k - 1), ch_bg_off(k), TH0_OFF,
+                                S.bg[k - 1], S.bg[k], S.th0, dphi1[k], dphi2[k], bg_step_sig);
+                double ba_sig_k = ba_step_sig;
+                add_diff_rw(ch_ba_off(k - 1), ch_ba_off(k), S.ba[k] - S.ba[k - 1], ba_sig_k);
+                if (k > 1 && cfg.bg_curv > 0.0) {
+                    add_bg_curv(ch_bg_off(k - 2), ch_bg_off(k - 1), ch_bg_off(k),
+                                S.bg[k - 2], S.bg[k - 1], S.bg[k], cfg.bg_curv);
                 }
             }
+            if (has_imu1) {
+                if (cfg.enable_thermal) {
+                    if (k == 0) add_vec_prior(ch_bg1_off(0), S.bg1[0], 0.008);
+                } else {
+                    add_vec_prior(ch_bg1_off(k), S.bg1[k], bg_prior_sig);
+                }
+                add_vec_prior(ch_ba1_off(k), S.ba1[k], ba_prior_sig);
+                if (k > 0) {
+                    add_bg_therm_rw(ch_bg1_off(k - 1), ch_bg1_off(k), TH1_OFF,
+                                    S.bg1[k - 1], S.bg1[k], S.th1, dphi1[k], dphi2[k], bg_step_sig);
+                    double ba1_sig_k = ba_step_sig;
+                    add_diff_rw(ch_ba1_off(k - 1), ch_ba1_off(k), S.ba1[k] - S.ba1[k - 1], ba1_sig_k);
+                    if (k > 1 && cfg.bg_curv > 0.0) {
+                        add_bg_curv(ch_bg1_off(k - 2), ch_bg1_off(k - 1), ch_bg1_off(k),
+                                    S.bg1[k - 2], S.bg1[k - 1], S.bg1[k], cfg.bg_curv);
+                    }
+                }
+            }
+            pri_bias_acc += (pri_cost_out - pb_s);
 
+            double pe_s = pri_cost_out;
             if (!freeze_calib && cfg.enable_stereo_flex) {
                 V3 er = logSO3(R01_fac.transpose() * S.R01[k]);
                 double invsr = 1.0 / r01_prior_sig;
@@ -1672,30 +2061,41 @@ int main(int argc, char **argv) {
                     add_diff_rw(ch_t01_off(k - 1), ch_t01_off(k), S.t01[k] - S.t01[k - 1], cfg.extr_t_rw);
                 }
             }
+            pri_extr_acc += (pri_cost_out - pe_s);
+
+            double pf_s = pri_cost_out;
             if (!freeze_calib && cfg.enable_focal) {
                 V2 df(S.foc[k][0] - K_fac[0][0], S.foc[k][1] - K_fac[1][0]);
                 add_vec_prior(ch_foc_off(k), df, f_prior_sig);
+                if (cfg.focal_eq_sig > 0.0) {
+                    double inv_eq = 1.0 / (cfg.focal_eq_sig * sqrt((double)C));
+                    double r_eq = (df[0] - df[1]) * inv_eq;
+                    pri_cost_out += 0.5 * r_eq * r_eq;
+                    if (build_system) {
+                        int f0_off = ch_foc_off(k), f1_off = ch_foc_off(k) + 1;
+                        double w_eq = inv_eq * inv_eq;
+                        rhs[f0_off] -= inv_eq * r_eq;
+                        rhs[f1_off] += inv_eq * r_eq;
+                        csc->add_entry(S_vals_out, f0_off, f0_off, w_eq);
+                        csc->add_entry(S_vals_out, f1_off, f1_off, w_eq);
+                        csc->add_entry(S_vals_out, f1_off, f0_off, -w_eq);
+                    }
+                }
                 if (k > 0) {
                     add_diff_rw(ch_foc_off(k - 1), ch_foc_off(k), S.foc[k] - S.foc[k - 1], cfg.focal_rw);
                 }
             }
+            pri_foc_acc += (pri_cost_out - pf_s);
         }
+        double pgl_s = pri_cost_out;
 
         if (!freeze_calib) {
-            double gn = max(S.g.norm(), 1e-6);
-            double invsg = 1.0 / 0.01;
-            double rg = (gn - 9.8065) * invsg;
-            pri_cost_out += 0.5 * rg * rg;
-            if (build_system) {
-                Eigen::Matrix<double, 1, 3> Jg = (S.g.transpose() / gn) * invsg;
-                Eigen::Matrix<double, 1, 1> rv; rv << rg;
-                add_factor_fast(*csc, S_vals_out, rhs, {{G_OFF, 3}}, {Jg}, rv);
-            }
+            // Gravity G_OFF is frozen at [0, 0, -9.8065] in 4-DOF gauge -> add identity diag below
             if (cfg.enable_gyro_mat) {
                 // Physically split M_g into symmetric part (MEMS scale & non-orthogonality, tight sigma=0.002)
                 // and skew-symmetric part (IMU<-cam0 misalignment rotation, looser sigma=0.008 ~ 0.45 deg).
-                double inv_sym = 1.0 / 0.002;
-                double inv_skw = 1.0 / 0.008;
+                double inv_sym = 1.0 / cfg.mg_sym_sig;
+                double inv_skw = 1.0 / 0.012;
                 // Diagonal entries: pure scale (indices 0, 4, 8)
                 for (int d : {0, 4, 8}) {
                     double r = S.mg[d] * inv_sym;
@@ -1706,11 +2106,9 @@ int main(int argc, char **argv) {
                     }
                 }
                 // Off-diagonal pairs (i,j) and (j,i):
-                // sym = 0.5*(m_ij + m_ji) with sigma = 0.002 / sqrt(2) (so each pair contributes standard Frobenius norm)
-                // skw = 0.5*(m_ij - m_ji) with sigma = 0.008 / sqrt(2)
                 const int pairs[3][2] = {{1, 3}, {2, 6}, {5, 7}};
-                double w_sym = 1.0 / (0.002 * 0.70710678);
-                double w_skw = 1.0 / (0.008 * 0.70710678);
+                double w_sym = 1.0 / (cfg.mg_sym_sig * 0.70710678);
+                double w_skw = 1.0 / (0.012 * 0.70710678);
                 for (int p = 0; p < 3; p++) {
                     int a = pairs[p][0], b = pairs[p][1];
                     double r_sym = 0.5 * (S.mg[a] + S.mg[b]) * w_sym;
@@ -1733,14 +2131,14 @@ int main(int argc, char **argv) {
                 }
             }
             if (cfg.enable_acc_cal) {
-                add_vec_prior(AR_OFF, S.ar, 0.012);
-                add_vec_prior(SC_OFF, S.sc.head<3>(), 0.004);
-                add_vec_prior(SC_OFF + 3, S.sc.tail<3>(), 0.0015);
+                add_vec_prior(AR_OFF, S.ar, 0.015);
+                add_vec_prior(SC_OFF, S.sc.head<3>(), cfg.sc_diag_sig);
+                add_vec_prior(SC_OFF + 3, S.sc.tail<3>(), 0.003);
             }
             if (cfg.enable_time) add_vec_prior(TM_OFF, S.tm, 0.015);
             if (has_imu1) {
                 if (cfg.enable_gyro_mat) {
-                    double inv_sym = 1.0 / 0.002;
+                    double inv_sym = 1.0 / cfg.mg_sym_sig;
                     for (int d : {0, 4, 8}) {
                         double r = S.mg1[d] * inv_sym;
                         pri_cost_out += 0.5 * r * r;
@@ -1750,8 +2148,8 @@ int main(int argc, char **argv) {
                         }
                     }
                     const int pairs[3][2] = {{1, 3}, {2, 6}, {5, 7}};
-                    double w_sym = 1.0 / (0.002 * 0.70710678);
-                    double w_skw = 1.0 / (0.008 * 0.70710678);
+                    double w_sym = 1.0 / (cfg.mg_sym_sig * 0.70710678);
+                    double w_skw = 1.0 / (0.012 * 0.70710678);
                     for (int p = 0; p < 3; p++) {
                         int a = pairs[p][0], b = pairs[p][1];
                         double r_sym = 0.5 * (S.mg1[a] + S.mg1[b]) * w_sym;
@@ -1773,13 +2171,41 @@ int main(int argc, char **argv) {
                     }
                 }
                 if (cfg.enable_acc_cal) {
-                    add_vec_prior(AR1_OFF, S.ar1, 0.012);
-                    add_vec_prior(SC1_OFF, S.sc1.head<3>(), 0.004);
-                    add_vec_prior(SC1_OFF + 3, S.sc1.tail<3>(), 0.0015);
+                    add_vec_prior(AR1_OFF, S.ar1, 0.015);
+                    add_vec_prior(SC1_OFF, S.sc1.head<3>(), cfg.sc_diag_sig);
+                    add_vec_prior(SC1_OFF + 3, S.sc1.tail<3>(), 0.003);
                 }
                 if (cfg.enable_time) add_vec_prior(TM1_OFF, S.tm1, 0.015);
             }
+            if (cfg.enable_thermal) {
+                add_vec_prior(TH0_OFF, S.th0, 0.006);
+                if (has_imu1) add_vec_prior(TH1_OFF, S.th1, 0.006);
+            }
+            if (has_cam2) {
+                // Static left-pod extrinsic & focal prior for cam2 (camera-rgb)
+                V3 er2 = logSO3(R_f2_fac.transpose() * S.R_f2);
+                double inv_r2 = 1.0 / 0.008;
+                pri_cost_out += 0.5 * (er2 * inv_r2).squaredNorm();
+                if (build_system) {
+                    M3 Jr2 = JrInvSO3(er2) * inv_r2;
+                    add_factor_fast(*csc, S_vals_out, rhs, {{C2R_OFF, 3}}, {Jr2}, er2 * inv_r2);
+                }
+                add_vec_prior(C2T_OFF, S.t_f2 - t_f2_fac, 0.003);
+                if (cfg.enable_focal) {
+                    double inv_f2 = 1.0 / max(4.0, 0.01 * K_fac[2][0]);
+                    double rf2 = (S.foc2 - K_fac[2][0]) * inv_f2;
+                    pri_cost_out += 0.5 * rf2 * rf2;
+                    if (build_system) {
+                        csc->add_entry(S_vals_out, C2F_OFF, C2F_OFF, inv_f2 * inv_f2);
+                        rhs[C2F_OFF] -= inv_f2 * rf2;
+                    }
+                }
+            }
         }
+        last_pri_bias = pri_bias_acc;
+        last_pri_extr = pri_extr_acc;
+        last_pri_foc  = pri_foc_acc;
+        last_pri_gl   = pri_cost_out - pgl_s;
 
         if (build_system) {
             for (int k = 0; k < C; k++) {
@@ -1791,6 +2217,8 @@ int main(int argc, char **argv) {
             if (freeze_calib) {
                 for (int q = 0; q < DIM_GL; q++) csc->add_entry(S_vals_out, OFF_GL + q, OFF_GL + q, 1.0);
             } else {
+                for (int q = 0; q < 3; q++) csc->add_entry(S_vals_out, G_OFF + q, G_OFF + q, 1.0);
+                if (has_cam2 && !cfg.enable_focal) csc->add_entry(S_vals_out, C2F_OFF, C2F_OFF, 1.0);
                 if (!cfg.enable_gyro_mat) {
                     for (int q = 0; q < 9; q++) csc->add_entry(S_vals_out, MG_OFF + q, MG_OFF + q, 1.0);
                     if (has_imu1) for (int q = 0; q < 9; q++) csc->add_entry(S_vals_out, MG1_OFF + q, MG1_OFF + q, 1.0);
@@ -1802,6 +2230,10 @@ int main(int argc, char **argv) {
                 if (!cfg.enable_time) {
                     for (int q = 0; q < 2; q++) csc->add_entry(S_vals_out, TM_OFF + q, TM_OFF + q, 1.0);
                     if (has_imu1) for (int q = 0; q < 2; q++) csc->add_entry(S_vals_out, TM1_OFF + q, TM1_OFF + q, 1.0);
+                }
+                if (!cfg.enable_thermal) {
+                    for (int q = 0; q < 6; q++) csc->add_entry(S_vals_out, TH0_OFF + q, TH0_OFF + q, 1.0);
+                    if (has_imu1) for (int q = 0; q < 6; q++) csc->add_entry(S_vals_out, TH1_OFF + q, TH1_OFF + q, 1.0);
                 }
             }
             *rhs_out = std::move(rhs);
@@ -1855,7 +2287,7 @@ int main(int argc, char **argv) {
             }
         }
         if (!freeze_calib) {
-            T.g = S.g + alpha * dx.segment<3>(G_OFF);
+            // st.g stays fixed at [0, 0, -9.8065] in 4-DOF gauge
             if (cfg.enable_gyro_mat) T.mg = S.mg + alpha * dx.segment<9>(MG_OFF);
             if (cfg.enable_acc_cal) {
                 T.ar = S.ar + alpha * dx.segment<3>(AR_OFF);
@@ -1877,6 +2309,15 @@ int main(int argc, char **argv) {
                     T.tm1[0] = clamp(T.tm1[0], -0.05, 0.05);
                     T.tm1[1] = clamp(T.tm1[1], -0.05, 0.05);
                 }
+            }
+            if (cfg.enable_thermal) {
+                T.th0 = S.th0 + alpha * dx.segment<6>(TH0_OFF);
+                if (has_imu1) T.th1 = S.th1 + alpha * dx.segment<6>(TH1_OFF);
+            }
+            if (has_cam2) {
+                T.R_f2 = S.R_f2 * expSO3(alpha * dx.segment<3>(C2R_OFF));
+                T.t_f2 = S.t_f2 + alpha * dx.segment<3>(C2T_OFF);
+                if (cfg.enable_focal) T.foc2 = S.foc2 + alpha * dx[C2F_OFF];
             }
         }
         int n_lm = (int)S.X.size();
@@ -1980,11 +2421,15 @@ int main(int argc, char **argv) {
         check_var("v[1]", kf_vel_off(1), 3, [](State &s, int q, double e) { s.v[1][q] += e; });
         check_var("bg[0]", ch_bg_off(0), 3, [](State &s, int q, double e) { s.bg[0][q] += e; });
         check_var("ba[0]", ch_ba_off(0), 3, [](State &s, int q, double e) { s.ba[0][q] += e; });
-        check_var("g", G_OFF, 3, [](State &s, int q, double e) { s.g[q] += e; });
+        check_var("R[anc]", kf_pose_off(anchor_kf), 3, [&](State &s, int q, double e) {
+            V3 d = V3::Zero(); d[q] = e; s.R[anchor_kf] = s.R[anchor_kf] * expSO3(d);
+        });
+        check_var("p[anc]", kf_pose_off(anchor_kf) + 3, 3, [&](State &s, int q, double e) { s.p[anchor_kf][q] += e; });
         check_var("mg", MG_OFF, 9, [](State &s, int q, double e) { s.mg[q] += e; });
         check_var("ar", AR_OFF, 3, [](State &s, int q, double e) { s.ar[q] += e; });
         check_var("sc", SC_OFF, 6, [](State &s, int q, double e) { s.sc[q] += e; });
         check_var("tm", TM_OFF, 2, [](State &s, int q, double e) { s.tm[q] += e; });
+        if (cfg.enable_thermal) check_var("th0", TH0_OFF, 6, [](State &s, int q, double e) { s.th0[q] += e; });
         if (has_imu1) {
             check_var("bg1[0]", ch_bg1_off(0), 3, [](State &s, int q, double e) { s.bg1[0][q] += e; });
             check_var("ba1[0]", ch_ba1_off(0), 3, [](State &s, int q, double e) { s.ba1[0][q] += e; });
@@ -1992,6 +2437,14 @@ int main(int argc, char **argv) {
             check_var("ar1", AR1_OFF, 3, [](State &s, int q, double e) { s.ar1[q] += e; });
             check_var("sc1", SC1_OFF, 6, [](State &s, int q, double e) { s.sc1[q] += e; });
             check_var("tm1", TM1_OFF, 2, [](State &s, int q, double e) { s.tm1[q] += e; });
+            if (cfg.enable_thermal) check_var("th1", TH1_OFF, 6, [](State &s, int q, double e) { s.th1[q] += e; });
+        }
+        if (has_cam2) {
+            check_var("R_f2", C2R_OFF, 3, [](State &s, int q, double e) {
+                V3 d = V3::Zero(); d[q] = e; s.R_f2 = s.R_f2 * expSO3(d);
+            });
+            check_var("t_f2", C2T_OFF, 3, [](State &s, int q, double e) { s.t_f2[q] += e; });
+            if (cfg.enable_focal) check_var("foc2", C2F_OFF, 1, [](State &s, int q, double e) { (void)q; s.foc2 += e; });
         }
         return 0;
     }
@@ -2019,9 +2472,10 @@ int main(int argc, char **argv) {
                     int i = o.kf, c = o.cam, k = ci[i];
                     V3 pb = S.R[i].transpose() * (Xj - S.p[i]);
                     V3 p0 = RB0.transpose() * (pb - tB0);
-                    V3 pc = (c == 0) ? p0 : (S.R01[k].transpose() * (p0 - S.t01[k]));
+                    V3 p_flex = (c == rigid_cam) ? p0 : (S.R01[k].transpose() * (p0 - S.t01[k]));
+                    V3 pc = (c == 2) ? (S.R_f2.transpose() * (p_flex - S.t_f2)) : p_flex;
                     double z = pc.z();
-                    double f = S.foc[k][c], fy = f * aspect[c];
+                    double f = (c == 2) ? S.foc2 : S.foc[k][c], fy = f * aspect[c];
                     bool behind = (z < z1);
                     double z_eff = z, zn = 0.0;
                     if (behind) {
@@ -2053,9 +2507,10 @@ int main(int argc, char **argv) {
                         int i = o.kf, c = o.cam, k = ci[i];
                         V3 pb = S.R[i].transpose() * (Xj - S.p[i]);
                         V3 p0 = RB0.transpose() * (pb - tB0);
-                        V3 pc = (c == 0) ? p0 : (S.R01[k].transpose() * (p0 - S.t01[k]));
+                        V3 p_flex = (c == rigid_cam) ? p0 : (S.R01[k].transpose() * (p0 - S.t01[k]));
+                        V3 pc = (c == 2) ? (S.R_f2.transpose() * (p_flex - S.t_f2)) : p_flex;
                         double z = pc.z();
-                        double f = S.foc[k][c], fy = f * aspect[c];
+                        double f = (c == 2) ? S.foc2 : S.foc[k][c], fy = f * aspect[c];
                         bool behind = (z < z1);
                         double z_eff = z, dz_eff = 1.0, zn = 0.0, dzn_dz = 0.0;
                         if (behind) {
@@ -2076,7 +2531,7 @@ int main(int argc, char **argv) {
                         double rho, rw;
                         robust_rho_w(e2, loss_mode, loss_scale, rho, rw);
                         double w = o.w * rw;
-                        M3 RBc = (c == 0) ? RB0 : (RB0 * S.R01[k]);
+                        M3 RBc = (c == rigid_cam) ? RB0 : ((c == 2) ? M3(RB0 * S.R01[k] * S.R_f2) : M3(RB0 * S.R01[k]));
                         if (!behind) {
                             M23 Dpc;
                             Dpc.row(0) = f * J_duv_pc.row(0);
@@ -2171,6 +2626,8 @@ int main(int argc, char **argv) {
 
         double lam = 1e-4;
         int conv_streak = 0;
+        int half_streak = 0;
+        bool prev_backtrack = false;
         bool reached_gn = false;
         for (int it = 0; it < max_iters; it++) {
             // Mid-Pass-0 re-linearization once tm/bg move away from cold-start 0 so lever-arm
@@ -2182,7 +2639,31 @@ int main(int argc, char **argv) {
                                               freeze_calib, lam, false,
                                               nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, vc, ic, pc);
                 cerr << "  [mid-pass0 preint/arm_v refresh: cost=" << fixed << setprecision(1) << cost
-                     << " (vis=" << vc << " imu=" << ic << " pri=" << pc << ") tm0=" << setprecision(5) << st.tm[0] << "]" << endl;
+                     << " (vis=" << vc << " imu=" << ic << " [i0=" << last_imu0_cost << " i1=" << last_imu1_cost
+                     << "] pri=" << pc << ") tm0=" << setprecision(5) << st.tm[0] << "]" << endl;
+            }
+            // Empirical-Bayes secondary-IMU (imu1) variance scaling (v4.3):
+            // If imu1 (imu-left) exhibits much higher residual variance than imu0 (imu-right) after
+            // warm-up (e.g. hardware-unit miscalibration/noise on 2_1/2_2/3_3/5_1), inflate
+            // sigma_g1, sigma_a1 by sqrt(c1/c0) so noisy imu1 never bends open-loop yaw/scale!
+            if (pass_id == 0 && it == 16 && has_imu1) {
+                evaluate_and_linearize(st, cur_obs, lm_obs, pre, pre1, loss_mode, loss_scale,
+                                       freeze_calib, lam, false,
+                                       nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, vc, ic, pc);
+                double c0 = last_imu0_cost / max(N - 1, 1);
+                double c1 = last_imu1_cost / max(N - 1, 1);
+                double ratio = c1 / max(c0, 0.5);
+                if (ratio > 1.8) {
+                    double sc = clamp(sqrt(ratio), 1.0, 4.0);
+                    cfg.sigma_g1 *= sc;
+                    cfg.sigma_a1 *= sc;
+                    cost = evaluate_and_linearize(st, cur_obs, lm_obs, pre, pre1, loss_mode, loss_scale,
+                                                  freeze_calib, lam, false,
+                                                  nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, vc, ic, pc);
+                    cerr << "  [IMU1-EB] c0=" << fixed << setprecision(2) << c0
+                         << " c1=" << c1 << " ratio=" << ratio
+                         << " -> inflated sigma_g1,sigma_a1 by " << sc << "x (new imu=" << setprecision(1) << ic << ")" << endl;
+                }
             }
             bool accepted = false;
             double max_pos_step = 0.0;
@@ -2338,13 +2819,25 @@ int main(int argc, char **argv) {
                     st = std::move(best_cand);
                     cost = best_cost;
                     vc = best_vc; ic = best_ic; pc = best_pc;
-                    // Standard LM damping on full step; gently nudge lam up on deep backtracks
-                    // (a <= 0.25) so undamped Cauchy steps don't stall in 100-iter a=0.25 plateaus.
+                    // Standard LM damping on full step; nudge lam up on deep backtracks (a <= 0.25)
+                    // or sustained a == 0.50 stalls (prevents 260-iter frozen-lam plateaus on 2_1/2_2/3_3).
                     if (best_alpha == 1.0) {
-                        if (tr_rho > 0.20) lam = max(lam * 0.25, 1e-14);
-                        else if (tr_rho > 0.02) lam = max(lam * 0.60, 1e-14);
+                        half_streak = 0;
+                        double shrink = prev_backtrack ? 0.50 : 0.25;
+                        if (tr_rho > 0.20) lam = max(lam * shrink, 1e-14);
+                        else if (tr_rho > 0.02) lam = max(lam * 0.65, 1e-14);
+                        prev_backtrack = false;
                     } else if (best_alpha <= 0.25) {
+                        half_streak = 0;
+                        prev_backtrack = true;
                         lam = min(lam * 2.0, 1e8);
+                    } else {
+                        half_streak++;
+                        prev_backtrack = true;
+                        if (half_streak >= 3) {
+                            lam = min(max(lam * 4.0, 1e-8), 1e8);
+                            half_streak = 0;
+                        }
                     }
                     accepted = true;
                     if (it % 10 == 0 || rel < 5e-6 || best_alpha < 1.0 || it == max_iters - 1) {
@@ -2363,6 +2856,10 @@ int main(int argc, char **argv) {
                                        ((best_alpha == 1.0 && ((max_pos_step < dp_tol && rel < 3e-5) ||
                                                                (pass_id == 0 && lam <= 1e-12 && max_pos_step < 1.0e-3 && rel < 2.0e-4) ||
                                                                (rel < 3e-6 && max_pos_step < 1.5e-3))) ||
+                                        (pass_id == 0 && it >= 25 && rel < 1.2e-5) ||
+                                        (pass_id == 0 && it >= 30 && max_pos_step < 4.0e-3 && rel < 5.0e-4) ||
+                                        (pass_id == 0 && it >= 55 && max_pos_step < 5.0e-2 && rel < 8.0e-5) ||
+                                        (pass_id >= 1 && it >= 30 && rel < 2.0e-6) ||
                                         (rel < 5e-7 && max_pos_step < 1.0e-2)));
                     conv_streak = small_step ? (conv_streak + 1) : 0;
                     if (conv_streak >= 3) {
@@ -2397,11 +2894,27 @@ int main(int argc, char **argv) {
              << " f1_mean=" << ([&]() {
                     double s = 0; for (auto &v : st.foc) s += v[1]; return s / C;
                 })()
-             << " | imu_dw=(a:" << last_imu_acc_dw << ",g:" << last_imu_gyr_dw << ")" << endl;
+             << " | imu_dw=(a:" << last_imu_acc_dw << ",g:" << last_imu_gyr_dw << ")";
+        if (has_imu1) {
+            cerr << " | imu0=" << fixed << setprecision(1) << last_imu0_cost
+                 << "(g:" << last_imu0_g << ",a:" << last_imu0_a << ")"
+                 << " imu1=" << last_imu1_cost
+                 << "(g:" << last_imu1_g << ",a:" << last_imu1_a << ")";
+        } else {
+            cerr << " | imu0=" << fixed << setprecision(1) << last_imu0_cost
+                 << "(g:" << last_imu0_g << ",a:" << last_imu0_a << ")";
+        }
+        cerr << " | pri=(b:" << setprecision(1) << last_pri_bias
+             << ",e:" << last_pri_extr << ",f:" << last_pri_foc << ",gl:" << last_pri_gl << ")" << endl;
+        return ic;
     };
 
     // ==================== PASS 0: Huber ====================
     run_lm_pass(0, cfg.max_iters_p0, 0, cfg.huber_px, false, obs);
+    // NOTE (v5.1): Disabled global AUTO_NI_CAUCHY here — with exact 9x9 Forster covariance,
+    // switching ALL intervals to Cauchy accel downweighted 99.8% of walking accel factors and
+    // destroyed global gravity/scale on 1_4, 5_5, 5_6, 5_7. Per-interval CABIN_MASK still
+    // applies relaxed Cauchy accel strictly inside detected moving-cabin segments!
 
     // ==================== Outlier Pruning & Adaptive Cauchy Scale ====================
     double cauchy_scale = 1.0;
@@ -2415,11 +2928,12 @@ int main(int argc, char **argv) {
             int i = o.kf, c = o.cam, k = ci[i];
             V3 pb = st.R[i].transpose() * (st.X[o.lm] - st.p[i]);
             V3 p0 = RB0.transpose() * (pb - tB0);
-            V3 pc = (c == 0) ? p0 : (st.R01[k].transpose() * (p0 - st.t01[k]));
+            V3 p_flex = (c == rigid_cam) ? p0 : (st.R01[k].transpose() * (p0 - st.t01[k]));
+            V3 pc = (c == 2) ? (st.R_f2.transpose() * (p_flex - st.t_f2)) : p_flex;
             double z_min = (cam_model == 0) ? 0.1 : 0.05;
             if (pc.z() <= z_min || pc.norm() > 500.0) continue;
             if (cam_model == 1 && atan2(hypot(pc.x(), pc.y()), pc.z()) > 1.48) continue;
-            double f = st.foc[k][c], fy = f * aspect[c];
+            double f = (c == 2) ? st.foc2 : st.foc[k][c], fy = f * aspect[c];
             double xn = 0.0, yn = 0.0;
             project_norm_cam(cam_model, cam_dist[c], pc.x(), pc.y(), pc.z(), xn, yn);
             double e = hypot(f * xn + K_fac[c][2] - o.u,
@@ -2467,11 +2981,11 @@ int main(int argc, char **argv) {
             for (int idx : idxs) {
                 const auto &co = cands[idx];
                 int i = co.kf, c = co.cam, k = ci[i];
-                double f = st.foc[k][c], fy = f * aspect[c];
+                double f = (c == 2) ? st.foc2 : st.foc[k][c], fy = f * aspect[c];
                 V3 ray_c = unproject_cam(cam_model, cam_dist[c], co.u, co.v,
                                          f, fy, K_fac[c][2], K_fac[c][3]);
-                M3 RBc = (c == 0) ? RB0 : (RB0 * st.R01[k]);
-                V3 tBc = (c == 0) ? tB0 : (tB0 + RB0 * st.t01[k]);
+                M3 RBc = (c == rigid_cam) ? RB0 : ((c == 2) ? M3(RB0 * st.R01[k] * st.R_f2) : M3(RB0 * st.R01[k]));
+                V3 tBc = (c == rigid_cam) ? tB0 : ((c == 2) ? V3(tB0 + RB0 * (st.t01[k] + st.R01[k] * st.t_f2)) : V3(tB0 + RB0 * st.t01[k]));
                 V3 orig = st.p[i] + st.R[i] * tBc;
                 V3 dir = (st.R[i] * RBc * ray_c).normalized();
                 M3 Pm = M3::Identity() - dir * dir.transpose();
@@ -2489,11 +3003,12 @@ int main(int argc, char **argv) {
                 int i = co.kf, c = co.cam, k = ci[i];
                 V3 pb = st.R[i].transpose() * (X - st.p[i]);
                 V3 p0 = RB0.transpose() * (pb - tB0);
-                V3 pc = (c == 0) ? p0 : (st.R01[k].transpose() * (p0 - st.t01[k]));
+                V3 p_flex = (c == rigid_cam) ? p0 : (st.R01[k].transpose() * (p0 - st.t01[k]));
+                V3 pc = (c == 2) ? (st.R_f2.transpose() * (p_flex - st.t_f2)) : p_flex;
                 double z_min = (cam_model == 0) ? 0.2 : 0.08;
                 if (pc.z() <= z_min || pc.norm() > 200.0) continue;
                 if (cam_model == 1 && atan2(hypot(pc.x(), pc.y()), pc.z()) > 1.48) continue;
-                double f = st.foc[k][c], fy = f * aspect[c];
+                double f = (c == 2) ? st.foc2 : st.foc[k][c], fy = f * aspect[c];
                 double xn = 0.0, yn = 0.0;
                 project_norm_cam(cam_model, cam_dist[c], pc.x(), pc.y(), pc.z(), xn, yn);
                 double e = hypot(f * xn + K_fac[c][2] - co.u,
@@ -2505,7 +3020,7 @@ int main(int argc, char **argv) {
                 st.X.push_back(X);
                 for (int idx : good) {
                     const auto &co = cands[idx];
-                    obs.push_back({co.kf, co.cam, lm_id, co.u, co.v, 1.0});
+                    obs.push_back({co.kf, co.cam, lm_id, co.u, co.v, kf_vis_scale[co.kf]});
                 }
                 added_lm++;
                 added_obs += (int)good.size();
@@ -2520,22 +3035,27 @@ int main(int argc, char **argv) {
     }
 
     // ==================== Export Converged Keyframes + Calibration Diagnostics ====================
+    // Rotate converged poses/velocities back into original VIO world frame (R_grav_align^T)
     {
+        M3 R_un = R_grav_align.transpose();
         ofstream os(out_prefix + "_kf.txt");
         os << setprecision(12);
         for (int i = 0; i < N; i++) {
-            Q q(st.R[i]);
+            M3 R_out = R_un * st.R[i];
+            V3 p_out = R_un * st.p[i];
+            Q q(R_out);
             q.normalize();
             os << llround(times[i] * 1e9) << " "
-               << st.p[i].x() << " " << st.p[i].y() << " " << st.p[i].z() << " "
+               << p_out.x() << " " << p_out.y() << " " << p_out.z() << " "
                << q.x() << " " << q.y() << " " << q.z() << " " << q.w() << "\n";
         }
     }
     {
+        M3 R_un = R_grav_align.transpose();
         ofstream os(out_prefix + "_vel.txt");
         os << setprecision(12);
         for (int i = 0; i < N; i++)
-            os << llround(times[i] * 1e9) << " " << st.v[i].transpose() << "\n";
+            os << llround(times[i] * 1e9) << " " << (R_un * st.v[i]).transpose() << "\n";
     }
     {
         ofstream os(out_prefix + "_calib.txt");
