@@ -164,6 +164,7 @@ def main():
     ap.add_argument("--max_rgb_obs", type=int, default=200, help="Per-KF cam2 observation budget for v5.0 Tri-Camera RGB")
     ap.add_argument("--neural_device", default="auto", help="PyTorch device for --hybrid_neural (auto|cuda|mps|cpu)")
     ap.add_argument("--imu1_root", default="/Volumes/SSD/paper/lamaria_data/sd", help="Root dir containing <seq>/imu1/data.csv & factory_calibration.json")
+    ap.add_argument("--build_only", action="store_true", help="Build FVBA packet + imu1 sidecar only (skip C++ VI-BA solve)")
     ap.add_argument("--extra", nargs=argparse.REMAINDER, default=[], help="Extra flags passed to flex_viba binary")
     args = ap.parse_args()
 
@@ -218,6 +219,10 @@ def main():
 
     cabin_bin = Path(str(pkt) + ".cabin.bin")
     cabin_args = ["--cabin_mask", str(cabin_bin)] if cabin_bin.is_file() else []
+
+    if args.build_only:
+        print(f"[{args.seq}] --build_only complete: {pkt} ({pkt.stat().st_size / 1e6:.1f} MB) in {time.time() - t0:.1f}s", flush=True)
+        return
 
     prefix = out_dir / f"{args.seq}_{args.tag}"
     cmd = [
