@@ -4,25 +4,25 @@ Visual-inertial odometry, online stereo-flex/thermal/IMU calibration, and whole-
 
 ---
 
-## Latest: FlexVIO v5.0 – v5.2 (`maslam/flex_viba/`)
+## Latest: FlexVIO v5.0 – v5.3 (`maslam/flex_viba/`)
 
 Clean-room, cold-start whole-walk tri-camera visual-inertial bundle adjustment with hybrid neural place recognition, joint online sensor/thermal/stereo-flex calibration, and Newtonian moving-cabin visual decoupling. All pretrained weights used are Apache-2.0 / MIT / BSD; zero training-set priors or external localization sensors.
 
-- **Native C++17 Lie-Group Solver ([`flex_viba.cpp`](maslam/flex_viba/flex_viba.cpp)):** Analytical $SO(3) \times \mathbb{R}^3$ dual-IMU preintegration with exact $9 \times 9$ correlated Forster covariance + tri-camera (`FVBA0003`) visual + calibration Levenberg-Marquardt solver, per-landmark Schur complement, fixed-pattern CSC accumulation, and SuiteSparse CHOLMOD / Apple Accelerate supernodal LDLT.
-- **Tri-Camera RGB Augmentation ([`augment_rgb.py`](maslam/flex_viba/augment_rgb.py)):** Adds Aria's forward `960×960` Fisheye624 RGB camera (`cam2`) with rolling-shutter gyro compensation (`+2.0 ms / +5.0 ms`) and a strict daytime luminance gate (`mean >= 55.0`, `>= 75%` bright KFs) that falls back cleanly to 2-camera `FVBA0002` in dim/night scenes.
+- **Native C++17 Lie-Group Solver ([`flex_viba.cpp`](maslam/flex_viba/flex_viba.cpp)):** Analytical $SO(3) \times \mathbb{R}^3$ dual-IMU preintegration with exact $9 \times 9$ correlated Forster covariance + tri-camera (`FVBA0003`) visual + calibration Levenberg-Marquardt solver, per-landmark Schur complement, fixed-pattern CSC accumulation, 2-stage Pass 0a/0b calibration-freeze polish (`v5.3`), and SuiteSparse CHOLMOD / Apple Accelerate supernodal LDLT.
+- **Tri-Camera RGB Augmentation ([`augment_rgb.py`](maslam/flex_viba/augment_rgb.py)):** Adds Aria's forward `960×960` Fisheye624 RGB camera (`cam2`) with rolling-shutter gyro compensation (`+2.0 ms / +5.0 ms`), in-memory `cam0/cam1` RootSIFT reuse (`v5.3`), and a strict daytime luminance gate (`mean >= 55.0`, `>= 75%` bright KFs) that falls back cleanly to 2-camera `FVBA0002` in dim/night scenes.
 - **Hybrid Neural Place Recognition & Sparse Rescue ([`hybrid_neural.py`](maslam/flex_viba/hybrid_neural.py), [`place_rec_pgo.py`](maslam/flex_viba/place_rec_pgo.py)):** Preserves sub-pixel RootSIFT odometry while adding MegaLoc global retrieval + sparse SuperPoint/LightGlue verification, multi-step FB-KLT 3D loop anchoring, IMU gravity-tilt gating, exact Pairwise Consistency Maximization (PCM) maximum-clique selection, and GNC-Cauchy SE(3) PGO pre-alignment.
 - **Newtonian Moving-Cabin Visual Decoupling (`v5.2`):** Bias-corrected visual-inertial impulse detection (`NI-CABIN`) + teleport-PGO detection isolate enclosed moving-vehicle segments (trams/trains), decoupling moving-cabin visual observations while keeping full $1.0\times$ calibrated dual-IMU inertial integration across the transit.
 
-### Live LaMAria Public Leaderboard (`FlexVIO v5.0`, 63/63 Test Walks, 17 Dec 2026)
+### Live LaMAria Public Leaderboard (`FlexVIO v5.2`, 63/63 Test Walks, 18 Dec 2026)
 
-| Category | `FlexVIO v3.3` | **`FlexVIO v5.0`** | Rank (All 66) | Highlights |
-|---|---:|---:|---:|---|
-| **Short** (18 walks) | 88.2 | **90.5** *(+2.3)* | **#6** | #1 on `1_2`, `1_7`, `1_10`, `1_12`; beats `Ariadne-S` (90.2) & `SLAM Dunk+Retrieval` (90.1) |
-| **Medium** (10 walks) | 72.1 | **78.8** *(+6.7)* | #15 | `2_5` +20.7, `2_1` +15.7, `2_2` +11.9, `2_3` +9.6 |
-| **Long** (16 walks) | 76.5 | **79.4** *(+2.9)* | **#4** | `R@5m = 100.0%`; #1 on `3_1`, `3_5`, `3_7`, `3_10`; #2 on `3_8`, `3_16` |
-| **Low light** (9 walks) | 86.4 | 83.1 *(−3.3)* | #16 | Fixed in `v5.1` via strict daytime RGB gate (`mean >= 55`, `>= 75%`) |
-| **Moving platform** (10 walks) | 55.4 | 52.5 *(−2.9)* | #16 | #2 `5_2`, #3 `5_3`, #4 `5_10`, #5 `5_8`; `v5.2` fixes `5_4–5_7` cabin decoupling |
-| **5-Category Average** | 75.72 | **76.86** *(+1.14)* | #13 (#1 Open-Source) | `v5.1`/`v5.2` fixes active for next submission |
+| Category | `FlexVIO v3.3` | `FlexVIO v5.0` | **`FlexVIO v5.2`** | Rank | Highlights |
+|---|---:|---:|---:|---:|---|
+| **Short** (18 walks) | 88.2 | 90.5 | **91.6** *(+1.1)* | **#2** *(of 69)* | `R@5m = 100.0%`; #1 on `1_2`, `1_7`, `1_10`, `1_12`; `1_4` `64.0 → 85.4 (+21.4, #4)` |
+| **Medium** (10 walks) | 72.1 | 78.8 | **78.8** | #16 | `R@5m = 99.9%`; #1 on `2_6`; #2 on `2_7` |
+| **Long** (16 walks) | 76.5 | 79.4 | **79.4** | **#5** | `R@5m = 100.0%`; #1 on `3_1`, `3_5`, `3_7`, `3_10`; #2 on `3_16` |
+| **Low light** (9 walks) | 86.4 | 83.1 | **82.8** *(−0.3)* | #18 | `R@5m = 99.5%`; `4_6` `92.3 → 96.8 (+4.5)` |
+| **Moving platform** (10 walks) | 55.4 | 52.5 | **57.6** *(+5.1)* | **#6** | `5_9` `37.9 → 74.3 (+36.4, #1!)`; `5_7` `49.3 → 65.7 (+16.4)` |
+| **5-Category Average** | 75.72 | 76.86 | **78.04** *(+1.18)* | **#8** *(of 64)* | **#1 Open-Source on LaMAria**; **10 `#1`-in-world sequences** |
 
 ### Local Validation (`R_12_10cp`, `sequence_3_18`, `sequence_4_10`)
 
