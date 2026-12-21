@@ -182,6 +182,8 @@ def _unproject_pts(pts_xy, cam_idx, K_inv, cam_model, cam_params_full):
         return np.zeros((0, 3), dtype=np.float64)
     if cam_model == 1:
         return eval_local.unproject_rttp(pts_xy.astype(np.float64), cam_params_full[cam_idx])
+    if cam_model == 2:
+        return eval_local.unproject_radtan(pts_xy.astype(np.float64), cam_params_full[cam_idx])
     r = np.c_[pts_xy.astype(np.float64), np.ones(len(pts_xy))] @ K_inv[cam_idx].T
     r /= np.maximum(np.linalg.norm(r, axis=1, keepdims=True), 1e-12)
     return r
@@ -589,6 +591,8 @@ def augment_tracks_hybrid_neural(
         def _project_rays(rays, cam_idx):
             if cam_model == 1 and cam_params_full is not None:
                 return eval_local.project_rttp(rays, cam_params_full[cam_idx]).astype(np.float32)
+            if cam_model == 2 and cam_params_full is not None:
+                return eval_local.project_radtan(rays, cam_params_full[cam_idx]).astype(np.float32)
             K = np.linalg.inv(K_inv[cam_idx])
             xy = rays[:, :2] / np.maximum(rays[:, 2:3], 1e-3)
             return np.column_stack([K[0, 0] * xy[:, 0] + K[0, 2], K[1, 1] * xy[:, 1] + K[1, 2]]).astype(np.float32)

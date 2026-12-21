@@ -208,24 +208,24 @@ def _match_worker(item):
             _G_PTS[k1], _G_DESC[k1], _G_KINV[0],
             _G_PTS[k2], _G_DESC[k2], _G_KINV[1],
             _G_E01, _G_FX,
-            r0=_G_RAYS[k1] if _G_CAM_MODEL == 1 else None,
-            r1=_G_RAYS[k2] if _G_CAM_MODEL == 1 else None,
+            r0=_G_RAYS[k1] if _G_CAM_MODEL != 0 else None,
+            r1=_G_RAYS[k2] if _G_CAM_MODEL != 0 else None,
         )
     elif kind == 3:
         m = match_pair_rootsift(
             _G_PTS[k1], _G_DESC[k1], _G_KINV[c1],
             _G_PTS[k2], _G_DESC[k2], _G_KINV[c2],
             ratio=0.80, max_dist=0.70, ransac_px=1.5, min_inliers=25, is_loop=True,
-            r1=_G_RAYS[k1] if _G_CAM_MODEL == 1 else None,
-            r2=_G_RAYS[k2] if _G_CAM_MODEL == 1 else None,
+            r1=_G_RAYS[k1] if _G_CAM_MODEL != 0 else None,
+            r2=_G_RAYS[k2] if _G_CAM_MODEL != 0 else None,
         )
     else:
         m = match_pair_rootsift(
             _G_PTS[k1], _G_DESC[k1], _G_KINV[c1],
             _G_PTS[k2], _G_DESC[k2], _G_KINV[c2],
             ratio=0.80, max_dist=0.72, ransac_px=2.0, min_inliers=12, is_loop=False,
-            r1=_G_RAYS[k1] if _G_CAM_MODEL == 1 else None,
-            r2=_G_RAYS[k2] if _G_CAM_MODEL == 1 else None,
+            r1=_G_RAYS[k1] if _G_CAM_MODEL != 0 else None,
+            r2=_G_RAYS[k2] if _G_CAM_MODEL != 0 else None,
         )
     return k1, k2, kind, m
 
@@ -236,7 +236,7 @@ def load_tum_sec(path):
     if d.ndim == 1:
         d = d[None, :]
     t = d[:, 0].astype(np.float64)
-    if t[0] > 1e8:
+    if t[0] > 1e12:
         t = t * 1e-9
     _, idx = np.unique(t, return_index=True)
     d, t = d[idx], t[idx]
@@ -279,7 +279,7 @@ def extract_rootsift_one(args):
 
 
 def bridge_pair_klt(frame_paths, pts1_existing, K_inv, fx, ransac_px=2.0, min_inliers=12,
-                    cam_params=None):
+                    cam_params=None, cam_model=1):
     """20 Hz chained forward-backward pyramidal KLT optical-flow bridge across dark/shaky gaps."""
     if len(frame_paths) < 2:
         return np.empty((0, 2), np.float32), np.empty((0, 2), np.float32)
@@ -366,8 +366,9 @@ def bridge_pair_klt(frame_paths, pts1_existing, K_inv, fx, ransac_px=2.0, min_in
 
     # Geometric Essential Matrix USAC/RANSAC verification
     if cam_params is not None:
-        r1 = eval_local.unproject_rttp(q1.astype(np.float64), cam_params)
-        r2 = eval_local.unproject_rttp(q2.astype(np.float64), cam_params)
+        _unp = eval_local.unproject_radtan if cam_model == 2 else eval_local.unproject_rttp
+        r1 = _unp(q1.astype(np.float64), cam_params)
+        r2 = _unp(q2.astype(np.float64), cam_params)
         z_ok = (r1[:, 2] > 0.15) & (r2[:, 2] > 0.15)
         if int(z_ok.sum()) < min_inliers:
             return np.empty((0, 2), np.float32), np.empty((0, 2), np.float32)
@@ -567,7 +568,7 @@ def build_packet(seq_dir, vio_tum, out_packet, *, kf_step=0.5, max_kfs=5000,
     if sd_path is None and (seq_dir / "calibration.json").is_file() and not (seq_dir / "calib_cam0.yaml").is_file():
         sd_path = seq_dir
 
-    cam_model = 0  # 0=PINHOLE, 1=RAD_TAN_THIN_PRISM_FISHEYE
+    cam_model = 0  # 0=PINHOLE, 1=RAD_TAN_THIN_PRISM_FISHEYE, 2=PINHOLE_RADTAN
     cam_dist = np.zeros((2, 12), dtype=np.float64)
     cam_params_full = [None, None]
     K = np.zeros((2, 4), dtype=np.float64)
@@ -584,6 +585,9 @@ def build_packet(seq_dir, vio_tum, out_packet, *, kf_step=0.5, max_kfs=5000,
             K[c] = [fx, fy, cx, cy]
             if cc.get("model", "") == "RAD_TAN_THIN_PRISM_FISHEYE":
                 cam_model = 1
+                cam_dist[c] = params[4:16]
+            elif cc.get("model", "") == "PINHOLE_RADTAN":
+                cam_model = 2
                 cam_dist[c] = params[4:16]
             Km = np.array([[fx, 0.0, cx], [0.0, fy, cy], [0.0, 0.0, 1.0]], dtype=np.float64)
             K_inv.append(np.linalg.inv(Km))
@@ -793,7 +797,7 @@ def build_packet(seq_dir, vio_tum, out_packet, *, kf_step=0.5, max_kfs=5000,
         img_paths[2 * i + 1] = base_cam1 / kf_fn1[i]
 
     cdir = Path(cache_dir) if cache_dir else Path(out_packet).parent
-    cm_tag = "_fish" if cam_model == 1 else ""
+    cm_tag = "_fish" if cam_model == 1 else ("_rt" if cam_model == 2 else "")
     feat_cache = cdir / f"{seq}_rsift23{cm_tag}_N{N}_f{nfeat}_c{contrast}.npz"
     if save_cache and feat_cache.is_file():
         z = np.load(feat_cache, allow_pickle=True)
@@ -844,6 +848,14 @@ def build_packet(seq_dir, vio_tum, out_packet, *, kf_step=0.5, max_kfs=5000,
         if cam_model == 1:
             r_k = eval_local.unproject_rttp(pts_k.astype(np.float64), cam_params_full[c])
             keep = np.all(np.isfinite(r_k), axis=1) & (r_k[:, 2] >= cos_max_th)
+            if not np.all(keep):
+                pts_list[k_img] = pts_k[keep]
+                desc_list[k_img] = desc_list[k_img][keep]
+                r_k = r_k[keep]
+            rays_list[k_img] = r_k
+        elif cam_model == 2:
+            r_k = eval_local.unproject_radtan(pts_k.astype(np.float64), cam_params_full[c])
+            keep = np.all(np.isfinite(r_k), axis=1) & (r_k[:, 2] > 0.1)
             if not np.all(keep):
                 pts_list[k_img] = pts_k[keep]
                 desc_list[k_img] = desc_list[k_img][keep]
@@ -1136,7 +1148,8 @@ def build_packet(seq_dir, vio_tum, out_packet, *, kf_step=0.5, max_kfs=5000,
                 k1, k2, c, fpaths = job
                 q1, q2 = bridge_pair_klt(
                     fpaths, pts_list[k1], K_inv[c], K[c, 0], ransac_px=1.5,
-                    cam_params=cam_params_full[c] if cam_model == 1 else None,
+                    cam_params=cam_params_full[c] if cam_model in (1, 2) else None,
+                    cam_model=cam_model,
                 )
                 return k1, k2, q1, q2
 
@@ -1176,6 +1189,8 @@ def build_packet(seq_dir, vio_tum, out_packet, *, kf_step=0.5, max_kfs=5000,
                         c_k = k_img & 1
                         if cam_model == 1:
                             r_add = eval_local.unproject_rttp(add_arr.astype(np.float64), cam_params_full[c_k])
+                        elif cam_model == 2:
+                            r_add = eval_local.unproject_radtan(add_arr.astype(np.float64), cam_params_full[c_k])
                         else:
                             r_add = np.c_[add_arr.astype(np.float64), np.ones(len(add_arr))] @ K_inv[c_k].T
                             r_add /= np.maximum(np.linalg.norm(r_add, axis=1, keepdims=True), 1e-12)
@@ -1279,19 +1294,23 @@ def build_packet(seq_dir, vio_tum, out_packet, *, kf_step=0.5, max_kfs=5000,
             continue
 
         def _proj_err(p_cam_arr):
-            if cam_model == 1:
+            if cam_model in (1, 2):
+                _pf = eval_local.project_rttp if cam_model == 1 else eval_local.project_radtan
                 pu = np.empty(len(p_cam_arr), dtype=np.float64)
                 pv = np.empty(len(p_cam_arr), dtype=np.float64)
                 for c_u in (0, 1):
                     m_c = cams == c_u
                     if np.any(m_c):
-                        pr = eval_local.project_rttp(p_cam_arr[m_c], cam_params_full[c_u])
+                        pr = _pf(p_cam_arr[m_c], cam_params_full[c_u])
                         pu[m_c] = pr[:, 0]
                         pv[m_c] = pr[:, 1]
                 zs_ = p_cam_arr[:, 2]
                 r_norm = np.linalg.norm(p_cam_arr, axis=1)
-                th = np.arctan2(np.hypot(p_cam_arr[:, 0], p_cam_arr[:, 1]), zs_)
-                valid_geom = (zs_ > 0.08) & (r_norm < 300.0) & (th < 1.48)
+                if cam_model == 1:
+                    th = np.arctan2(np.hypot(p_cam_arr[:, 0], p_cam_arr[:, 1]), zs_)
+                    valid_geom = (zs_ > 0.08) & (r_norm < 300.0) & (th < 1.48)
+                else:
+                    valid_geom = (zs_ > 0.15) & (zs_ < 300.0)
                 return np.hypot(pu - uvs[:, 0], pv - uvs[:, 1]), valid_geom
             zs_ = p_cam_arr[:, 2]
             pu = K[cams, 0] * (p_cam_arr[:, 0] / np.maximum(zs_, 1e-6)) + K[cams, 2]

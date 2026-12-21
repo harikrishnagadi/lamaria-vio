@@ -99,7 +99,7 @@ static inline M3 sym6(const V6 &s) {
     return S;
 }
 
-// Unified camera projection (cam_model: 0=PINHOLE, 1=RAD_TAN_THIN_PRISM_FISHEYE)
+// Unified camera projection (cam_model: 0=PINHOLE, 1=RAD_TAN_THIN_PRISM_FISHEYE, 2=PINHOLE_RADTAN)
 // Computes normalized distorted coordinates (du, dv) and optional 2x3 Jacobian d(du, dv)/d(x, y, z_eff).
 // Caller multiplies by (f, fy) and adds (cx, cy).
 static inline void project_norm_cam(
@@ -114,6 +114,30 @@ static inline void project_norm_cam(
         if (J_duv_pc) {
             (*J_duv_pc) << iz, 0.0, -du * iz,
                            0.0, iz, -dv * iz;
+        }
+        return;
+    }
+    if (cam_model == 2) {
+        // OpenCV / Kalibr Brown-Conrady PINHOLE_RADTAN: dist = [k1, k2, p1, p2, ...]
+        double iz = 1.0 / z_eff;
+        double u = x * iz, v = y * iz;
+        double u2 = u * u, v2 = v * v, uv = u * v;
+        double r2 = u2 + v2, r4 = r2 * r2;
+        double k1 = dist[0], k2 = dist[1], p1 = dist[2], p2 = dist[3];
+        double rad = 1.0 + k1 * r2 + k2 * r4;
+        du = u * rad + 2.0 * p1 * uv + p2 * (r2 + 2.0 * u2);
+        dv = v * rad + p1 * (r2 + 2.0 * v2) + 2.0 * p2 * uv;
+        if (J_duv_pc) {
+            double drad_dr2 = k1 + 2.0 * k2 * r2;
+            M23 J_uv_pc;
+            J_uv_pc << iz, 0.0, -u * iz,
+                       0.0, iz, -v * iz;
+            Eigen::Matrix2d D_uv;
+            D_uv(0, 0) = rad + 2.0 * u2 * drad_dr2 + 2.0 * p1 * v + 6.0 * p2 * u;
+            D_uv(0, 1) = 2.0 * uv * drad_dr2 + 2.0 * p1 * u + 2.0 * p2 * v;
+            D_uv(1, 0) = D_uv(0, 1);
+            D_uv(1, 1) = rad + 2.0 * v2 * drad_dr2 + 6.0 * p1 * v + 2.0 * p2 * u;
+            (*J_duv_pc).noalias() = D_uv * J_uv_pc;
         }
         return;
     }
@@ -195,6 +219,27 @@ static inline V3 unproject_cam(
     double dv_t = (v_px - cy) / fy;
     if (cam_model == 0) {
         return V3(du_t, dv_t, 1.0).normalized();
+    }
+    if (cam_model == 2) {
+        double k1 = dist[0], k2 = dist[1], p1 = dist[2], p2 = dist[3];
+        double u = du_t, v = dv_t;
+        for (int it = 0; it < 15; it++) {
+            double u2 = u * u, v2 = v * v, uv = u * v;
+            double r2 = u2 + v2, r4 = r2 * r2;
+            double rad = 1.0 + k1 * r2 + k2 * r4;
+            double f0 = u * rad + 2.0 * p1 * uv + p2 * (r2 + 2.0 * u2) - du_t;
+            double f1 = v * rad + p1 * (r2 + 2.0 * v2) + 2.0 * p2 * uv - dv_t;
+            if (fabs(f0) < 1e-12 && fabs(f1) < 1e-12) break;
+            double drad_dr2 = k1 + 2.0 * k2 * r2;
+            double j00 = rad + 2.0 * u2 * drad_dr2 + 2.0 * p1 * v + 6.0 * p2 * u;
+            double j01 = 2.0 * uv * drad_dr2 + 2.0 * p1 * u + 2.0 * p2 * v;
+            double j11 = rad + 2.0 * v2 * drad_dr2 + 6.0 * p1 * v + 2.0 * p2 * u;
+            double det = j00 * j11 - j01 * j01;
+            if (fabs(det) < 1e-14) break;
+            u -= clamp((j11 * f0 - j01 * f1) / det, -0.5, 0.5);
+            v -= clamp((-j01 * f0 + j00 * f1) / det, -0.5, 0.5);
+        }
+        return V3(u, v, 1.0).normalized();
     }
     double k0 = dist[0], k1 = dist[1], k2 = dist[2], k3 = dist[3], k4 = dist[4], k5 = dist[5];
     double p0 = dist[6], p1 = dist[7];
@@ -509,7 +554,114 @@ struct Config {
     bool enable_time = true;
     bool check_grad = false;
     bool diag = false;
+    bool no_grav_align = false;
+    bool pin_kf0 = false;
+    string init_calib_path = "";
+    string save_calib_path = "";
+    string marg_load_path = "";
+    string marg_save_path = "";
+    int marg_drop_kfs = 0;
+    int marg_keep_max = 16;
 };
+
+struct MargPrior {
+    bool active = false;
+    int n_kf = 0;
+    vector<int> kf_idx;
+    vector<M3> R0;
+    vector<V3> p0, v0;
+    V3 bg0 = V3::Zero(), ba0 = V3::Zero();
+    M3 R01_0 = M3::Identity();
+    V3 t01_0 = V3::Zero();
+    V2 foc0 = V2::Zero();
+    Eigen::Matrix<double, 9, 1> mg0 = Eigen::Matrix<double, 9, 1>::Zero();
+    V3 ar0 = V3::Zero();
+    V6 sc0 = V6::Zero();
+    V2 tm0 = V2::Zero();
+    int dim = 0;
+    double c0 = 0.0;
+    Eigen::MatrixXd H;
+    Eigen::VectorXd g;
+};
+
+static bool load_marg_prior(const string &path, int N, MargPrior &mp) {
+    ifstream f(path, ios::binary);
+    if (!f) { cerr << "Cannot open marg_load: " << path << "\n"; return false; }
+    char magic[8];
+    f.read(magic, 8);
+    if (memcmp(magic, "FMRG0001", 8) != 0) { cerr << "Bad marg magic\n"; return false; }
+    int32_t n_kf = 0, dim = 0;
+    f.read((char *)&n_kf, 4);
+    f.read((char *)&dim, 4);
+    if (n_kf < 0 || dim != 9 * n_kf + 34) { cerr << "Bad marg dims\n"; return false; }
+    mp.n_kf = n_kf;
+    mp.dim = dim;
+    mp.kf_idx.resize(n_kf);
+    if (n_kf > 0) f.read((char *)mp.kf_idx.data(), 4 * n_kf);
+    for (int idx : mp.kf_idx) {
+        if (idx < 0 || idx >= N) { cerr << "marg kf_idx out of range: " << idx << "/" << N << "\n"; return false; }
+    }
+    mp.R0.resize(n_kf); mp.p0.resize(n_kf); mp.v0.resize(n_kf);
+    for (int a = 0; a < n_kf; a++) {
+        double buf[9]; f.read((char *)buf, 72);
+        for (int r = 0; r < 3; r++) for (int c = 0; c < 3; c++) mp.R0[a](r, c) = buf[3 * r + c];
+    }
+    for (int a = 0; a < n_kf; a++) { double b[3]; f.read((char *)b, 24); mp.p0[a] = V3(b[0], b[1], b[2]); }
+    for (int a = 0; a < n_kf; a++) { double b[3]; f.read((char *)b, 24); mp.v0[a] = V3(b[0], b[1], b[2]); }
+    double cb[3 + 3 + 9 + 3 + 2 + 9 + 3 + 6 + 2];
+    f.read((char *)cb, sizeof(cb));
+    int o = 0;
+    for (int q = 0; q < 3; q++) mp.bg0[q] = cb[o++];
+    for (int q = 0; q < 3; q++) mp.ba0[q] = cb[o++];
+    for (int r = 0; r < 3; r++) for (int c = 0; c < 3; c++) mp.R01_0(r, c) = cb[o++];
+    for (int q = 0; q < 3; q++) mp.t01_0[q] = cb[o++];
+    for (int q = 0; q < 2; q++) mp.foc0[q] = cb[o++];
+    for (int q = 0; q < 9; q++) mp.mg0[q] = cb[o++];
+    for (int q = 0; q < 3; q++) mp.ar0[q] = cb[o++];
+    for (int q = 0; q < 6; q++) mp.sc0[q] = cb[o++];
+    for (int q = 0; q < 2; q++) mp.tm0[q] = cb[o++];
+    f.read((char *)&mp.c0, 8);
+    mp.H.resize(dim, dim);
+    mp.g.resize(dim);
+    f.read((char *)mp.H.data(), (streamsize)sizeof(double) * dim * dim);
+    f.read((char *)mp.g.data(), (streamsize)sizeof(double) * dim);
+    if (!f) { cerr << "Truncated marg_load file\n"; return false; }
+    mp.active = true;
+    return true;
+}
+
+static bool save_marg_prior(const string &path, const MargPrior &mp) {
+    ofstream f(path, ios::binary);
+    if (!f) { cerr << "Cannot open marg_save: " << path << "\n"; return false; }
+    f.write("FMRG0001", 8);
+    int32_t n_kf = mp.n_kf, dim = mp.dim;
+    f.write((char *)&n_kf, 4);
+    f.write((char *)&dim, 4);
+    if (n_kf > 0) f.write((char *)mp.kf_idx.data(), 4 * n_kf);
+    for (int a = 0; a < n_kf; a++) {
+        double buf[9];
+        for (int r = 0; r < 3; r++) for (int c = 0; c < 3; c++) buf[3 * r + c] = mp.R0[a](r, c);
+        f.write((char *)buf, 72);
+    }
+    for (int a = 0; a < n_kf; a++) { double b[3] = {mp.p0[a][0], mp.p0[a][1], mp.p0[a][2]}; f.write((char *)b, 24); }
+    for (int a = 0; a < n_kf; a++) { double b[3] = {mp.v0[a][0], mp.v0[a][1], mp.v0[a][2]}; f.write((char *)b, 24); }
+    double cb[3 + 3 + 9 + 3 + 2 + 9 + 3 + 6 + 2];
+    int o = 0;
+    for (int q = 0; q < 3; q++) cb[o++] = mp.bg0[q];
+    for (int q = 0; q < 3; q++) cb[o++] = mp.ba0[q];
+    for (int r = 0; r < 3; r++) for (int c = 0; c < 3; c++) cb[o++] = mp.R01_0(r, c);
+    for (int q = 0; q < 3; q++) cb[o++] = mp.t01_0[q];
+    for (int q = 0; q < 2; q++) cb[o++] = mp.foc0[q];
+    for (int q = 0; q < 9; q++) cb[o++] = mp.mg0[q];
+    for (int q = 0; q < 3; q++) cb[o++] = mp.ar0[q];
+    for (int q = 0; q < 6; q++) cb[o++] = mp.sc0[q];
+    for (int q = 0; q < 2; q++) cb[o++] = mp.tm0[q];
+    f.write((char *)cb, sizeof(cb));
+    f.write((char *)&mp.c0, 8);
+    f.write((char *)mp.H.data(), (streamsize)sizeof(double) * dim * dim);
+    f.write((char *)mp.g.data(), (streamsize)sizeof(double) * dim);
+    return (bool)f;
+}
 
 struct BlockTriplet {
     int r, c;
@@ -831,6 +983,14 @@ int main(int argc, char **argv) {
         else if (a == "--mg_sym_sig") cfg.mg_sym_sig = nextd();
         else if (a == "--sc_diag_sig") cfg.sc_diag_sig = nextd();
         else if (a == "--legacy_anchor") cfg.legacy_anchor = true;
+        else if (a == "--no_grav_align") cfg.no_grav_align = true;
+        else if (a == "--pin_kf0") cfg.pin_kf0 = true;
+        else if (a == "--init_calib" && i + 1 < argc) cfg.init_calib_path = argv[++i];
+        else if (a == "--save_calib" && i + 1 < argc) cfg.save_calib_path = argv[++i];
+        else if (a == "--marg_load" && i + 1 < argc) cfg.marg_load_path = argv[++i];
+        else if (a == "--marg_save" && i + 1 < argc) cfg.marg_save_path = argv[++i];
+        else if (a == "--marg_drop_kfs") cfg.marg_drop_kfs = nexti();
+        else if (a == "--marg_keep_max") cfg.marg_keep_max = max(1, nexti());
     }
 
     auto t_prog0 = chrono::steady_clock::now();
@@ -874,7 +1034,7 @@ int main(int argc, char **argv) {
         cam_model = (int)cm64;
         f.read((char *)cam_dist, ncams * 12 * sizeof(double));
     }
-    cerr << "CAMERA model=" << (cam_model == 0 ? "PINHOLE" : "RAD_TAN_THIN_PRISM_FISHEYE")
+    cerr << "CAMERA model=" << (cam_model == 0 ? "PINHOLE" : (cam_model == 1 ? "RAD_TAN_THIN_PRISM_FISHEYE" : "PINHOLE_RADTAN"))
          << " ncams=" << ncams
          << " f0=" << fixed << setprecision(2) << K_fac[0][0]
          << " f1=" << K_fac[1][0];
@@ -1059,6 +1219,29 @@ int main(int argc, char **argv) {
     st.t_f2 = t_f2_fac;
     st.foc2 = has_cam2 ? K_fac[2][0] : 0.0;
 
+    if (!cfg.init_calib_path.empty()) {
+        ifstream fc(cfg.init_calib_path);
+        if (fc) {
+            V3 bg_i = V3::Zero(), ba_i = V3::Zero(), t01_i = t01_fac;
+            M3 R01_i = R01_fac;
+            V2 foc_i(K_fac[0][0], K_fac[1][0]);
+            for (int q = 0; q < 9; q++) fc >> st.mg[q];
+            for (int q = 0; q < 3; q++) fc >> st.ar[q];
+            for (int q = 0; q < 6; q++) fc >> st.sc[q];
+            for (int q = 0; q < 2; q++) fc >> st.tm[q];
+            for (int q = 0; q < 3; q++) fc >> bg_i[q];
+            for (int q = 0; q < 3; q++) fc >> ba_i[q];
+            for (int r = 0; r < 3; r++) for (int c_ = 0; c_ < 3; c_++) fc >> R01_i(r, c_);
+            for (int q = 0; q < 3; q++) fc >> t01_i[q];
+            fc >> foc_i[0] >> foc_i[1];
+            st.bg.assign(C, bg_i);
+            st.ba.assign(C, ba_i);
+            st.R01.assign(C, R01_i);
+            st.t01.assign(C, t01_i);
+            st.foc.assign(C, foc_i);
+        }
+    }
+
     // Optional secondary IMU sidecar ("FIMU0001")
     bool has_imu1 = false;
     vector<ImuSample> imu1;
@@ -1124,7 +1307,7 @@ int main(int argc, char **argv) {
     // the entire state (R, p, v, X) so gravity is EXACTLY [0, 0, -9.8065] (4-DOF VI-BA gauge!).
     // This eliminates 50-150m rigid-body tilt unwinding around a noisy kf 0 startup pose.
     M3 R_grav_align = M3::Identity();
-    {
+    if (!cfg.no_grav_align) {
         V3 av = V3::Zero();
         for (int i = 0; i < N - 1; i++) {
             M3 dR; V3 dv, dp;
@@ -1151,9 +1334,16 @@ int main(int argc, char **argv) {
         st.g = V3(0.0, 0.0, -9.8065);
     }
 
-    // Pick well-constrained mid-walk gauge anchor keyframe (cuts SO(3) lever arm in half -> 4x less curvature!)
-    int anchor_kf = N / 2;
-    {
+    MargPrior marg_prior;
+    if (!cfg.marg_load_path.empty()) {
+        if (has_imu1 || has_cam2) { cerr << "marg_load unsupported with imu1/cam2\n"; return 6; }
+        if (!load_marg_prior(cfg.marg_load_path, N, marg_prior)) return 7;
+    }
+    const bool marg_mode = marg_prior.active || !cfg.marg_save_path.empty();
+
+    // Pick well-constrained mid-walk gauge anchor keyframe (or kf 0 when --pin_kf0 is set for causal sliding windows)
+    int anchor_kf = cfg.pin_kf0 ? 0 : (N / 2);
+    if (!cfg.pin_kf0) {
         vector<int> kf_obs_cnt(N, 0);
         for (const auto &o : obs) kf_obs_cnt[o.kf]++;
         for (int off = 0; off < N / 2; off++) {
@@ -1371,6 +1561,27 @@ int main(int argc, char **argv) {
             }
         }
         mark_block(kf_pose_off(anchor_kf), 6, kf_pose_off(anchor_kf), 6);
+        if (marg_prior.active) {
+            vector<pair<int, int>> mlist;
+            for (int a = 0; a < marg_prior.n_kf; a++) {
+                mlist.emplace_back(kf_pose_off(marg_prior.kf_idx[a]), 6);
+                mlist.emplace_back(kf_vel_off(marg_prior.kf_idx[a]), 3);
+            }
+            mlist.emplace_back(ch_bg_off(0), 3);
+            mlist.emplace_back(ch_ba_off(0), 3);
+            if (!freeze_calib) {
+                mlist.emplace_back(ch_r01_off(0), 3);
+                mlist.emplace_back(ch_t01_off(0), 3);
+                mlist.emplace_back(ch_foc_off(0), 2);
+                mlist.emplace_back(MG_OFF, 9);
+                mlist.emplace_back(AR_OFF, 3);
+                mlist.emplace_back(SC_OFF, 6);
+                mlist.emplace_back(TM_OFF, 2);
+            }
+            for (size_t a = 0; a < mlist.size(); a++)
+                for (size_t b = 0; b <= a; b++)
+                    mark_block(mlist[a].first, mlist[a].second, mlist[b].first, mlist[b].second);
+        }
 
         // Deduplicate block coordinates FIRST (in parallel), then expand unique blocks into CSC!
         int nt_p = max(1, cfg.threads);
@@ -1515,7 +1726,8 @@ int main(int argc, char **argv) {
         double *S_vals_out,
         Eigen::VectorXd *rhs_out,
         PassWorkspace *ws,
-        double &vis_cost_out, double &imu_cost_out, double &pri_cost_out) -> double {
+        double &vis_cost_out, double &imu_cost_out, double &pri_cost_out,
+        int imu_end_kf = -1, int ch_rw_end = -1) -> double {
 
         vis_cost_out = 0.0;
         imu_cost_out = 0.0;
@@ -1595,8 +1807,8 @@ int main(int argc, char **argv) {
 
             vector<HlxEntry> hlx_local;
             hlx_local.reserve(32);
-            const double z0 = (cam_model == 0) ? 0.05 : 0.02;
-            const double z1 = (cam_model == 0) ? 0.20 : 0.10;
+            const double z0 = (cam_model == 1) ? 0.02 : 0.05;
+            const double z1 = (cam_model == 1) ? 0.10 : 0.20;
             const double dz_c = z1 - z0;
 
             for (int j = j0; j < j1; j++) {
@@ -1977,7 +2189,8 @@ int main(int argc, char **argv) {
             }
         };
 
-        for (int i = 0; i < N - 1; i++) {
+        const int imu_limit = (imu_end_kf >= 0) ? min(N - 1, imu_end_kf) : (N - 1);
+        for (int i = 0; i < imu_limit; i++) {
             const Preint &z = preints[i];
             int k = ci[i];
             double dt = z.dt;
@@ -2097,7 +2310,8 @@ int main(int argc, char **argv) {
         double imu0_c_local = imu_cost_out;
         if (has_imu1 && (int)preints1.size() == N - 1) {
             M3 RBLT = R_BL_fac.transpose();
-            for (int i = 0; i < N - 1; i++) {
+            const int imu_limit = (imu_end_kf >= 0) ? min(N - 1, imu_end_kf) : (N - 1);
+        for (int i = 0; i < imu_limit; i++) {
                 const Preint &z = preints1[i];
                 int k = ci[i];
                 double dt = z.dt;
@@ -2252,7 +2466,7 @@ int main(int argc, char **argv) {
             add_factor_fast(*csc, S_vals_out, rhs, {{off1, d}, {off2, d}}, {-I, I}, r);
         };
 
-        {
+        if (!marg_prior.active) {
             // True 4-DOF VI-BA gauge at mid-walk anchor_kf: fixes p[anchor_kf] (3-DOF) + world-Z yaw (1-DOF),
             // leaving roll & pitch 100% free to be observed globally by gravity g = [0, 0, -9.8065]!
             double invs = 1e4;
@@ -2269,15 +2483,87 @@ int main(int argc, char **argv) {
                 add_factor_fast(*csc, S_vals_out, rhs, {{kf_pose_off(anchor_kf), 6}}, {J4}, r4);
             }
             add_vec_prior(kf_vel_off(0), S.v[0] - v0_init, 0.5);
+        } else {
+            // Exact Schur complement marginalization prior (SO(3) right-tangent boxminus + JrInvSO3)
+            struct MSlot { int m_off; int dim; int g_off; bool is_rot; };
+            vector<MSlot> slots;
+            slots.reserve(3 * marg_prior.n_kf + 9);
+            Eigen::VectorXd e = Eigen::VectorXd::Zero(marg_prior.dim);
+            vector<M3> Jr_list;
+            Jr_list.reserve(marg_prior.n_kf + 1);
+            vector<int> slot_jr(3 * marg_prior.n_kf + 9, -1);
+            auto push_rot = [&](int mo, int go, const M3 &R0, const M3 &R) {
+                V3 er = logSO3(R0.transpose() * R);
+                e.segment<3>(mo) = er;
+                slot_jr[slots.size()] = (int)Jr_list.size();
+                Jr_list.push_back(JrInvSO3(er));
+                slots.push_back({mo, 3, go, true});
+            };
+            auto push_vec = [&](int mo, int dim, int go, const Eigen::VectorXd &diff) {
+                e.segment(mo, dim) = diff;
+                slots.push_back({mo, dim, go, false});
+            };
+            for (int a = 0; a < marg_prior.n_kf; a++) {
+                int ki = marg_prior.kf_idx[a];
+                int mo = 9 * a;
+                push_rot(mo, kf_pose_off(ki), marg_prior.R0[a], S.R[ki]);
+                push_vec(mo + 3, 3, kf_pose_off(ki) + 3, S.p[ki] - marg_prior.p0[a]);
+                push_vec(mo + 6, 3, kf_vel_off(ki), S.v[ki] - marg_prior.v0[a]);
+            }
+            int moc = 9 * marg_prior.n_kf;
+            push_vec(moc, 3, ch_bg_off(0), S.bg[0] - marg_prior.bg0);
+            push_vec(moc + 3, 3, ch_ba_off(0), S.ba[0] - marg_prior.ba0);
+            if (!freeze_calib) {
+                push_rot(moc + 6, ch_r01_off(0), marg_prior.R01_0, S.R01[0]);
+                push_vec(moc + 9, 3, ch_t01_off(0), S.t01[0] - marg_prior.t01_0);
+                push_vec(moc + 12, 2, ch_foc_off(0), S.foc[0] - marg_prior.foc0);
+                int mog = moc + 14;
+                push_vec(mog, 9, MG_OFF, S.mg - marg_prior.mg0);
+                push_vec(mog + 9, 3, AR_OFF, S.ar - marg_prior.ar0);
+                push_vec(mog + 12, 6, SC_OFF, S.sc - marg_prior.sc0);
+                push_vec(mog + 18, 2, TM_OFF, S.tm - marg_prior.tm0);
+            }
+            Eigen::VectorXd He = marg_prior.H * e;
+            Eigen::VectorXd grad = He + marg_prior.g;
+            double mc = marg_prior.c0 + 0.5 * e.dot(He) + marg_prior.g.dot(e);
+            pri_cost_out += max(0.0, mc);
+            if (build_system) {
+                int ns = (int)slots.size();
+                for (int u = 0; u < ns; u++) {
+                    const auto &su = slots[u];
+                    Eigen::VectorXd gu = grad.segment(su.m_off, su.dim);
+                    if (su.is_rot) gu = Jr_list[slot_jr[u]].transpose() * gu;
+                    for (int r = 0; r < su.dim; r++) rhs[su.g_off + r] -= gu[r];
+                    for (int v = 0; v < ns; v++) {
+                        const auto &sv = slots[v];
+                        if (su.g_off < sv.g_off) continue;
+                        Eigen::MatrixXd Huv = marg_prior.H.block(su.m_off, sv.m_off, su.dim, sv.dim);
+                        if (su.is_rot) Huv = Jr_list[slot_jr[u]].transpose() * Huv;
+                        if (sv.is_rot) Huv = Huv * Jr_list[slot_jr[v]];
+                        if (su.g_off == sv.g_off) {
+                            for (int r = 0; r < su.dim; r++)
+                                for (int c_ = 0; c_ <= r; c_++)
+                                    csc->add_entry(S_vals_out, su.g_off + r, sv.g_off + c_, Huv(r, c_));
+                        } else {
+                            for (int r = 0; r < su.dim; r++)
+                                for (int c_ = 0; c_ < sv.dim; c_++)
+                                    csc->add_entry(S_vals_out, su.g_off + r, sv.g_off + c_, Huv(r, c_));
+                        }
+                    }
+                }
+            }
         }
 
-        double bg_prior_sig = 0.005 * sqrt((double)C);
-        double ba_prior_sig = 0.35 * sqrt((double)C);
+        const bool use_abs_ch0 = !marg_prior.active;
+        const bool use_abs_all = !marg_mode;
+        const double sig_scale = marg_mode ? 1.0 : sqrt((double)C);
+        double bg_prior_sig = 0.005 * sig_scale;
+        double ba_prior_sig = 0.35 * sig_scale;
         double bg_step_sig = cfg.bg_rw * sqrt(cfg.chunk_dt);
         double ba_step_sig = cfg.ba_rw * sqrt(cfg.chunk_dt);
-        double f_prior_sig = 0.6 * sqrt((double)C);
-        double r01_prior_sig = 0.025 * sqrt((double)C);
-        double t01_prior_sig = 0.005 * sqrt((double)C);
+        double f_prior_sig = 0.6 * sig_scale;
+        double r01_prior_sig = 0.025 * sig_scale;
+        double t01_prior_sig = 0.005 * sig_scale;
 
         double pri_bias_acc = 0.0, pri_extr_acc = 0.0, pri_foc_acc = 0.0;
         auto add_bg_therm_rw = [&](int off_prev, int off_cur, int th_off,
@@ -2318,14 +2604,16 @@ int main(int argc, char **argv) {
                             {{off0, 3}, {off1, 3}, {off2, 3}},
                             {I_s, -2.0 * I_s, I_s}, r);
         };
-        for (int k = 0; k < C; k++) {
+        const int ch_limit = (ch_rw_end >= 0) ? min(C, ch_rw_end + 1) : C;
+        for (int k = 0; k < ch_limit; k++) {
             double pb_s = pri_cost_out;
+            bool add_abs_k = use_abs_all || (use_abs_ch0 && k == 0);
             if (cfg.enable_thermal) {
-                if (k == 0) add_vec_prior(ch_bg_off(0), S.bg[0], 0.008);
-            } else {
+                if (k == 0 && use_abs_ch0) add_vec_prior(ch_bg_off(0), S.bg[0], 0.008);
+            } else if (add_abs_k) {
                 add_vec_prior(ch_bg_off(k), S.bg[k], bg_prior_sig);
             }
-            add_vec_prior(ch_ba_off(k), S.ba[k], ba_prior_sig);
+            if (add_abs_k) add_vec_prior(ch_ba_off(k), S.ba[k], ba_prior_sig);
             if (k > 0) {
                 add_bg_therm_rw(ch_bg_off(k - 1), ch_bg_off(k), TH0_OFF,
                                 S.bg[k - 1], S.bg[k], S.th0, dphi1[k], dphi2[k], bg_step_sig);
@@ -2358,23 +2646,27 @@ int main(int argc, char **argv) {
 
             double pe_s = pri_cost_out;
             if (!freeze_calib && cfg.enable_stereo_flex) {
-                V3 er = logSO3(R01_fac.transpose() * S.R01[k]);
-                double invsr = 1.0 / r01_prior_sig;
-                pri_cost_out += 0.5 * (er * invsr).squaredNorm();
-                if (build_system) {
-                    M3 J = JrInvSO3(er) * invsr;
-                    add_factor_fast(*csc, S_vals_out, rhs, {{ch_r01_off(k), 3}}, {J}, er * invsr);
+                if (add_abs_k) {
+                    V3 er = logSO3(R01_fac.transpose() * S.R01[k]);
+                    double invsr = 1.0 / r01_prior_sig;
+                    pri_cost_out += 0.5 * (er * invsr).squaredNorm();
+                    if (build_system) {
+                        M3 J = JrInvSO3(er) * invsr;
+                        add_factor_fast(*csc, S_vals_out, rhs, {{ch_r01_off(k), 3}}, {J}, er * invsr);
+                    }
+                    add_vec_prior(ch_t01_off(k), S.t01[k] - t01_fac, t01_prior_sig);
                 }
-                add_vec_prior(ch_t01_off(k), S.t01[k] - t01_fac, t01_prior_sig);
 
-                double nrm = max(S.t01[k].norm(), 1e-6);
-                double invsb = 1.0 / 0.0005;
-                double rb = (nrm - B_fac) * invsb;
-                pri_cost_out += 0.5 * rb * rb;
-                if (build_system) {
-                    Eigen::Matrix<double, 1, 3> Jb = (S.t01[k].transpose() / nrm) * invsb;
-                    Eigen::Matrix<double, 1, 1> rv; rv << rb;
-                    add_factor_fast(*csc, S_vals_out, rhs, {{ch_t01_off(k), 3}}, {Jb}, rv);
+                if (!marg_prior.active || k > 0) {
+                    double nrm = max(S.t01[k].norm(), 1e-6);
+                    double invsb = 1.0 / 0.0005;
+                    double rb = (nrm - B_fac) * invsb;
+                    pri_cost_out += 0.5 * rb * rb;
+                    if (build_system) {
+                        Eigen::Matrix<double, 1, 3> Jb = (S.t01[k].transpose() / nrm) * invsb;
+                        Eigen::Matrix<double, 1, 1> rv; rv << rb;
+                        add_factor_fast(*csc, S_vals_out, rhs, {{ch_t01_off(k), 3}}, {Jb}, rv);
+                    }
                 }
 
                 if (k > 0) {
@@ -2397,9 +2689,9 @@ int main(int argc, char **argv) {
             double pf_s = pri_cost_out;
             if (!freeze_calib && cfg.enable_focal) {
                 V2 df(S.foc[k][0] - K_fac[0][0], S.foc[k][1] - K_fac[1][0]);
-                add_vec_prior(ch_foc_off(k), df, f_prior_sig);
-                if (cfg.focal_eq_sig > 0.0) {
-                    double inv_eq = 1.0 / (cfg.focal_eq_sig * sqrt((double)C));
+                if (add_abs_k) add_vec_prior(ch_foc_off(k), df, f_prior_sig);
+                if (cfg.focal_eq_sig > 0.0 && (!marg_prior.active || k > 0)) {
+                    double inv_eq = 1.0 / (cfg.focal_eq_sig * sig_scale);
                     double r_eq = (df[0] - df[1]) * inv_eq;
                     pri_cost_out += 0.5 * r_eq * r_eq;
                     if (build_system) {
@@ -2420,7 +2712,7 @@ int main(int argc, char **argv) {
         }
         double pgl_s = pri_cost_out;
 
-        if (!freeze_calib) {
+        if (!freeze_calib && !marg_prior.active) {
             // Gravity G_OFF is frozen at [0, 0, -9.8065] in 4-DOF gauge -> add identity diag below
             if (cfg.enable_gyro_mat) {
                 // Physically split M_g into symmetric part (MEMS scale & non-orthogonality, tight sigma=0.002)
@@ -2842,8 +3134,8 @@ int main(int argc, char **argv) {
         auto worker = [&](int tid) {
             int j0 = lm_bounds[tid];
             int j1 = lm_bounds[tid + 1];
-            const double z0 = (cam_model == 0) ? 0.05 : 0.02;
-            const double z1 = (cam_model == 0) ? 0.20 : 0.10;
+            const double z0 = (cam_model == 1) ? 0.02 : 0.05;
+            const double z1 = (cam_model == 1) ? 0.10 : 0.20;
             const double dz_c = z1 - z0;
             auto eval_lm_cost = [&](int j, const V3 &Xj) -> double {
                 double c_sum = 0.0;
@@ -3322,7 +3614,7 @@ int main(int argc, char **argv) {
             V3 p0 = RB0.transpose() * (pb - tB0);
             V3 p_flex = (c == rigid_cam) ? p0 : (st.R01[k].transpose() * (p0 - st.t01[k]));
             V3 pc = (c == 2) ? (st.R_f2.transpose() * (p_flex - st.t_f2)) : p_flex;
-            double z_min = (cam_model == 0) ? 0.1 : 0.05;
+            double z_min = (cam_model == 1) ? 0.05 : 0.1;
             if (pc.z() <= z_min || pc.norm() > 500.0) continue;
             if (cam_model == 1 && atan2(hypot(pc.x(), pc.y()), pc.z()) > 1.48) continue;
             double f = (c == 2) ? st.foc2 : st.foc[k][c], fy = f * aspect[c];
@@ -3356,7 +3648,181 @@ int main(int argc, char **argv) {
 
     // ==================== PASS 1: Adaptive Cauchy + Reintegrated IMU ====================
     int p1_iters = min(cfg.max_iters_p1, (n_cabin_kfs > 0) ? 70 : 40);
-    run_lm_pass(1, p1_iters, 1, cauchy_scale, false, obs);
+    if (p1_iters > 0) run_lm_pass(1, p1_iters, 1, cauchy_scale, false, obs);
+
+    // ==================== Exact Schur Complement Marginalization Save ====================
+    if (!cfg.marg_save_path.empty() && cfg.marg_drop_kfs > 0 && cfg.marg_drop_kfs < N) {
+        if (has_imu1 || has_cam2) { cerr << "marg_save unsupported with imu1/cam2\n"; return 8; }
+        const int D_drop = cfg.marg_drop_kfs;
+        const int k_hi = min(N, D_drop + cfg.marg_keep_max);
+        const int c_keep = ci[D_drop];
+        vector<uint8_t> lm_has_drop(st.P, 0);
+        for (const auto &o : obs) {
+            if (o.kf < D_drop) lm_has_drop[o.lm] = 1;
+        }
+        vector<Obs> m_obs;
+        m_obs.reserve(obs.size() / 4);
+        vector<int> m_cnt(st.P, 0);
+        for (const auto &o : obs) {
+            if (lm_has_drop[o.lm] && o.kf < k_hi) {
+                m_obs.push_back(o);
+                m_cnt[o.lm]++;
+            }
+        }
+        vector<Obs> m_obs_clean;
+        m_obs_clean.reserve(m_obs.size());
+        for (const auto &o : m_obs) {
+            if (m_cnt[o.lm] >= 2) m_obs_clean.push_back(o);
+        }
+        auto m_lm_obs = build_lm_obs(st.P, m_obs_clean);
+        auto pre_m = build_preints(st);
+        auto pre1_m = build_preints1(st);
+        auto imu_Wm = build_imu_weights(pre_m, cfg.sigma_g, cfg.sigma_a);
+        auto imu1_Wm = build_imu_weights(pre1_m, cfg.sigma_g1, cfg.sigma_a1);
+        vector<pair<int, int>> uniq_m;
+        Eigen::SparseMatrix<double> Sm = build_pattern(m_obs_clean, m_lm_obs, false, &uniq_m);
+        FastCSC csc_m; csc_m.bind(Sm); csc_m.build_block_cache(uniq_m);
+        PassWorkspace ws_m;
+        ws_m.init(max(1, cfg.threads), csc_m.nnz, DIM_RED, (int)m_lm_obs.size(), N, C);
+        Eigen::VectorXd rhs_m;
+        double vcm, icm, pcm;
+        int m_loss = (p1_iters > 0) ? 1 : 0;
+        double m_scale = (p1_iters > 0) ? max(cauchy_scale, 0.75) : cfg.huber_px;
+        evaluate_and_linearize(st, m_obs_clean, m_lm_obs, pre_m, pre1_m, imu_Wm, imu1_Wm,
+                               m_loss, m_scale, false, 1e-12, true,
+                               &csc_m, Sm.valuePtr(), &rhs_m, &ws_m, vcm, icm, pcm,
+                               D_drop, c_keep);
+        // Identify kept KFs >= D_drop actually touched by old prior, IMU[D_drop-1->D_drop], or m_obs_clean
+        vector<uint8_t> kf_touched(N, 0);
+        kf_touched[D_drop] = 1;
+        for (const auto &o : m_obs_clean) if (o.kf >= D_drop) kf_touched[o.kf] = 1;
+        if (marg_prior.active) {
+            for (int ki : marg_prior.kf_idx) if (ki >= D_drop) kf_touched[ki] = 1;
+        }
+        vector<int> m_idx, r_idx;
+        for (int i = 0; i < D_drop; i++)
+            for (int q = 0; q < 9; q++) m_idx.push_back(kf_pose_off(i) + q);
+        for (int k = 0; k < c_keep; k++)
+            for (int q = 0; q < 14; q++) m_idx.push_back(ch_bg_off(k) + q);
+        vector<int> kept_kfs;
+        for (int i = D_drop; i < N; i++) {
+            if (kf_touched[i]) {
+                kept_kfs.push_back(i);
+                for (int q = 0; q < 9; q++) r_idx.push_back(kf_pose_off(i) + q);
+            }
+        }
+        for (int q = 0; q < 14; q++) r_idx.push_back(ch_bg_off(c_keep) + q);
+        for (int q = 0; q < 20; q++) r_idx.push_back(MG_OFF + q);
+        const int dm = (int)m_idx.size();
+        const int dr = (int)r_idx.size();
+        vector<int> g2pos(DIM_RED, -1);
+        for (int a = 0; a < dm; a++) g2pos[m_idx[a]] = a;
+        for (int a = 0; a < dr; a++) g2pos[r_idx[a]] = dm + a;
+        Eigen::MatrixXd H_full = Eigen::MatrixXd::Zero(dm + dr, dm + dr);
+        Eigen::VectorXd g_full = Eigen::VectorXd::Zero(dm + dr);
+        for (int a = 0; a < dm; a++) g_full[a] = -rhs_m[m_idx[a]];
+        for (int a = 0; a < dr; a++) g_full[dm + a] = -rhs_m[r_idx[a]];
+        const int *op = Sm.outerIndexPtr();
+        const int *ip = Sm.innerIndexPtr();
+        const double *vp = Sm.valuePtr();
+        for (int c_ = 0; c_ < DIM_RED; c_++) {
+            int pc_ = g2pos[c_];
+            if (pc_ < 0) continue;
+            for (int kk = op[c_]; kk < op[c_ + 1]; kk++) {
+                int r_ = ip[kk];
+                int pr_ = g2pos[r_];
+                if (pr_ < 0) continue;
+                double val = vp[kk];
+                H_full(pr_, pc_) = val;
+                if (pr_ != pc_) H_full(pc_, pr_) = val;
+            }
+        }
+        auto zero_r = [&](int local_off, int dim_b) {
+            int pos = dm + local_off;
+            for (int q = 0; q < dim_b; q++) {
+                H_full.row(pos + q).setZero();
+                H_full.col(pos + q).setZero();
+                g_full[pos + q] = 0.0;
+            }
+        };
+        const int r_ch0 = 9 * (int)kept_kfs.size();
+        if (!cfg.enable_stereo_flex) zero_r(r_ch0 + 6, 6);
+        if (!cfg.enable_focal) zero_r(r_ch0 + 12, 2);
+        const int r_gl0 = r_ch0 + 14;
+        if (!cfg.enable_gyro_mat) zero_r(r_gl0, 9);
+        if (!cfg.enable_acc_cal) zero_r(r_gl0 + 9, 9);
+        if (!cfg.enable_time) zero_r(r_gl0 + 18, 2);
+
+        Eigen::MatrixXd Hmm = 0.5 * (H_full.topLeftCorner(dm, dm) + H_full.topLeftCorner(dm, dm).transpose());
+        Eigen::MatrixXd Hrm = H_full.bottomLeftCorner(dr, dm);
+        Eigen::MatrixXd Hrr = 0.5 * (H_full.bottomRightCorner(dr, dr) + H_full.bottomRightCorner(dr, dr).transpose());
+        Eigen::VectorXd gm = g_full.head(dm);
+        Eigen::VectorXd gr = g_full.tail(dr);
+
+        Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es_m(Hmm);
+        double max_ev_m = max(1e-12, es_m.eigenvalues().maxCoeff());
+        double tol_m = 1e-12 * max_ev_m;
+        Eigen::VectorXd inv_ev_m = Eigen::VectorXd::Zero(dm);
+        for (int a = 0; a < dm; a++) {
+            if (es_m.eigenvalues()[a] > tol_m) inv_ev_m[a] = 1.0 / es_m.eigenvalues()[a];
+        }
+        Eigen::MatrixXd Vm = es_m.eigenvectors();
+        Eigen::MatrixXd Hmm_pinv = Vm * inv_ev_m.asDiagonal() * Vm.transpose();
+        Eigen::MatrixXd Hp = Hrr - Hrm * Hmm_pinv * Hrm.transpose();
+        Hp = 0.5 * (Hp + Hp.transpose());
+        Eigen::VectorXd gp = gr - Hrm * (Hmm_pinv * gm);
+
+        Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es_p(Hp);
+        double max_ev_p = max(1e-12, es_p.eigenvalues().maxCoeff());
+        double tol_p = 1e-12 * max_ev_p;
+        Eigen::VectorXd ev_p = Eigen::VectorXd::Zero(dr);
+        Eigen::VectorXd b_p = es_p.eigenvectors().transpose() * gp;
+        double c0_p = 0.0;
+        for (int a = 0; a < dr; a++) {
+            double ev = es_p.eigenvalues()[a];
+            if (ev > tol_p) {
+                ev_p[a] = ev;
+                c0_p += 0.5 * (b_p[a] * b_p[a]) / ev;
+            } else {
+                b_p[a] = 0.0;
+            }
+        }
+        Hp = es_p.eigenvectors() * ev_p.asDiagonal() * es_p.eigenvectors().transpose();
+        Hp = 0.5 * (Hp + Hp.transpose());
+        gp = es_p.eigenvectors() * b_p;
+
+        MargPrior out_mp;
+        out_mp.active = true;
+        out_mp.n_kf = (int)kept_kfs.size();
+        out_mp.kf_idx = kept_kfs;
+        out_mp.R0.resize(out_mp.n_kf);
+        out_mp.p0.resize(out_mp.n_kf);
+        out_mp.v0.resize(out_mp.n_kf);
+        for (int a = 0; a < out_mp.n_kf; a++) {
+            int ki = kept_kfs[a];
+            out_mp.R0[a] = st.R[ki];
+            out_mp.p0[a] = st.p[ki];
+            out_mp.v0[a] = st.v[ki];
+        }
+        out_mp.bg0 = st.bg[c_keep];
+        out_mp.ba0 = st.ba[c_keep];
+        out_mp.R01_0 = st.R01[c_keep];
+        out_mp.t01_0 = st.t01[c_keep];
+        out_mp.foc0 = st.foc[c_keep];
+        out_mp.mg0 = st.mg;
+        out_mp.ar0 = st.ar;
+        out_mp.sc0 = st.sc;
+        out_mp.tm0 = st.tm;
+        out_mp.dim = dr;
+        out_mp.c0 = c0_p;
+        out_mp.H = Hp;
+        out_mp.g = gp;
+        if (!save_marg_prior(cfg.marg_save_path, out_mp)) return 9;
+        cerr << "MARG_SAVE drop=" << D_drop << " keep_kfs=" << out_mp.n_kf
+             << " dim=" << dr << " m_obs=" << m_obs_clean.size()
+             << " c_keep=" << c_keep << " ev_max=" << scientific << setprecision(2) << max_ev_p
+             << fixed << " -> " << cfg.marg_save_path << endl;
+    }
 
     // ==================== Track Recovery for Pass 2 ====================
     if (!cands.empty() && cfg.max_iters_p2 > 0) {
@@ -3400,7 +3866,7 @@ int main(int argc, char **argv) {
                 V3 p0 = RB0.transpose() * (pb - tB0);
                 V3 p_flex = (c == rigid_cam) ? p0 : (st.R01[k].transpose() * (p0 - st.t01[k]));
                 V3 pc = (c == 2) ? (st.R_f2.transpose() * (p_flex - st.t_f2)) : p_flex;
-                double z_min = (cam_model == 0) ? 0.2 : 0.08;
+                double z_min = (cam_model == 1) ? 0.08 : 0.2;
                 if (pc.z() <= z_min || pc.norm() > 200.0) continue;
                 if (cam_model == 1 && atan2(hypot(pc.x(), pc.y()), pc.z()) > 1.48) continue;
                 double f = (c == 2) ? st.foc2 : st.foc[k][c], fy = f * aspect[c];
@@ -3474,6 +3940,20 @@ int main(int argc, char **argv) {
                << " B " << st.t01[k].norm()
                << " f " << st.foc[k].transpose() << "\n";
         }
+    }
+
+    if (!cfg.save_calib_path.empty()) {
+        ofstream sc(cfg.save_calib_path);
+        sc << setprecision(15);
+        for (int q = 0; q < 9; q++) sc << st.mg[q] << " ";
+        for (int q = 0; q < 3; q++) sc << st.ar[q] << " ";
+        for (int q = 0; q < 6; q++) sc << st.sc[q] << " ";
+        for (int q = 0; q < 2; q++) sc << st.tm[q] << " ";
+        for (int q = 0; q < 3; q++) sc << st.bg[C - 1][q] << " ";
+        for (int q = 0; q < 3; q++) sc << st.ba[C - 1][q] << " ";
+        for (int r = 0; r < 3; r++) for (int c_ = 0; c_ < 3; c_++) sc << st.R01[C - 1](r, c_) << " ";
+        for (int q = 0; q < 3; q++) sc << st.t01[C - 1][q] << " ";
+        sc << st.foc[C - 1][0] << " " << st.foc[C - 1][1] << "\n";
     }
 
     double total_s = chrono::duration<double>(chrono::steady_clock::now() - t_prog0).count();

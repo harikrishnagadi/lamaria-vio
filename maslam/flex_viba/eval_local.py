@@ -95,6 +95,52 @@ def unproject_rttp(uv_px, params, iters=12):
     return np.column_stack([u * sinc, v * sinc, np.cos(theta)])
 
 
+def project_radtan(pts_cam, params):
+    """Project (N, 3) points in camera frame using OpenCV/Kalibr PINHOLE_RADTAN (k1, k2, p1, p2)."""
+    fx, fy, cx, cy = params[0], params[1], params[2], params[3]
+    k1, k2, p1, p2 = params[4], params[5], params[6], params[7]
+    z = np.maximum(pts_cam[:, 2], 1e-9)
+    u = pts_cam[:, 0] / z
+    v = pts_cam[:, 1] / z
+    u2, v2, uv = u * u, v * v, u * v
+    r2 = u2 + v2
+    r4 = r2 * r2
+    rad = 1.0 + k1 * r2 + k2 * r4
+    du = u * rad + 2.0 * p1 * uv + p2 * (r2 + 2.0 * u2)
+    dv = v * rad + p1 * (r2 + 2.0 * v2) + 2.0 * p2 * uv
+    return np.column_stack([fx * du + cx, fy * dv + cy])
+
+
+def unproject_radtan(uv_px, params, iters=15):
+    """Unproject (N, 2) pixel coordinates to unit 3D rays for PINHOLE_RADTAN (k1, k2, p1, p2)."""
+    fx, fy, cx, cy = params[0], params[1], params[2], params[3]
+    k1, k2, p1, p2 = params[4], params[5], params[6], params[7]
+    du_t = (uv_px[:, 0] - cx) / fx
+    dv_t = (uv_px[:, 1] - cy) / fy
+    u = du_t.copy()
+    v = dv_t.copy()
+    for _ in range(iters):
+        u2, v2, uv = u * u, v * v, u * v
+        r2 = u2 + v2
+        r4 = r2 * r2
+        rad = 1.0 + k1 * r2 + k2 * r4
+        f0 = u * rad + 2.0 * p1 * uv + p2 * (r2 + 2.0 * u2) - du_t
+        f1 = v * rad + p1 * (r2 + 2.0 * v2) + 2.0 * p2 * uv - dv_t
+        if np.max(np.abs(f0)) < 1e-12 and np.max(np.abs(f1)) < 1e-12:
+            break
+        dr = k1 + 2.0 * k2 * r2
+        j00 = rad + 2.0 * u2 * dr + 2.0 * p1 * v + 6.0 * p2 * u
+        j01 = 2.0 * uv * dr + 2.0 * p1 * u + 2.0 * p2 * v
+        j11 = rad + 2.0 * v2 * dr + 6.0 * p1 * v + 2.0 * p2 * u
+        det = j00 * j11 - j01 * j01
+        det = np.where(np.abs(det) < 1e-14, 1e-14, det)
+        u -= np.clip((j11 * f0 - j01 * f1) / det, -0.5, 0.5)
+        v -= np.clip((-j01 * f0 + j00 * f1) / det, -0.5, 0.5)
+    rays = np.column_stack([u, v, np.ones_like(u)])
+    rays /= np.maximum(np.linalg.norm(rays, axis=1, keepdims=True), 1e-12)
+    return rays
+
+
 def load_trajectory(path):
     """Load trajectory (ns or sec, tx, ty, tz, qx, qy, qz, qw) -> (t_ns, pos, R_wb)."""
     d = np.loadtxt(path)

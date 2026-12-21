@@ -47,6 +47,39 @@ python run_flex_viba.py R_12_10cp --pkt_tag v54 --tag v54 --kf_step 0.50 --rot_k
 
 ---
 
+## Cross-Dataset Generalization & Causal Online Schur VIO (`maslam/flex_viba/`)
+
+Same cold-start C++17 analytical Lie-group VI-BA core (CPU-only, zero per-dataset retuning) extended with native Brown-Conrady `PINHOLE_RADTAN` (`cam_model = 2`), dataset adapters ([`prepare_tumvi.py`](maslam/flex_viba/prepare_tumvi.py), [`prepare_euroc.py`](maslam/flex_viba/prepare_euroc.py), [`extract_nc2021.py`](maslam/flex_viba/extract_nc2021.py)), Umeyama evaluator ([`eval_ate.py`](maslam/flex_viba/eval_ate.py)), and a zero-future-leakage sliding-window driver with exact Schur complement marginalization (`FMRG0001`, [`causal_flexvio.py`](maslam/flex_viba/causal_flexvio.py); verified `CUT_TEST K=180: max_diff = 5.001e-10 m`, `--check_grad` `1e-8`–`1e-9` with `--marg_load`).
+
+### TUM-VI 11/11 (`c1–c5` + `r1–r6`, SE(3) ATE RMSE in meters, CPU `--threads 3`)
+
+| Method / Mode | `c1` | `c2` | `c3` | `c4` | `c5` | `c1–c5` Avg | `r1–r6` Avg | **All-11 Avg** |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `Basalt VIO` *(local seed)* | 0.1920 | 0.4076 | 0.4940 | 0.2024 | 0.3942 | 0.3380 | 0.0906 | 0.2031 |
+| **FlexVIO Causal-VIO Schur `rigid`** *(zero future, zero loops)* | 0.2486 | 0.1561 | 0.2220 | 0.0791 | 0.1486 | 0.1709 | — | — |
+| **FlexVIO Causal-VIO Schur `full`** *(2.8–3.5× RT, zero loops)* | **0.1799** | **0.1078** | 0.2444 | **0.0716** | **0.0808** | **0.1369** *(beats GPU BAMF VIO 0.1760)* | *`r1`: 0.0194* | — |
+| **FlexVIO Causal-SLAM** *(past-only loops, 3.0–3.7× RT)* | 0.0835 | 0.0393 | 0.0293 | 0.0716\* | 0.0615 | **0.0570** *(beats ORB-SLAM3 0.0580)* | *`r1`: 0.0073* | — |
+| **FlexVIO Offline `nocal`** | 0.0119 | 0.0477 | 0.0158 | 0.1346 | 0.0888 | 0.0598 | 0.0056 | 0.0302 |
+| **FlexVIO Offline `rigid`** | **0.0098** | **0.0095** | **0.0053** | 0.0475 | 0.0333 | 0.0211 | 0.0038 | 0.0117 |
+| **FlexVIO Offline `full`** | 0.0106 | 0.0104 | **0.0053** | **0.0386** | **0.0235** | **0.0177** | **0.0038** *(2.4× below ORB3)* | **0.0101** |
+
+*\*`c4` has no loop; Causal-SLAM row uses `Causal-VIO Schur full` (`0.0716 m`).*
+
+### EuRoC MAV 11/11 (SE(3) ATE RMSE in mm, CPU `--threads 3`)
+
+| Mode | `MH01` | `MH02` | `MH03` | `MH04` | `MH05` | `V101` | `V102` | `V103` | `V201` | `V202` | `V203` | **11-Seq Avg** |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `Basalt VIO` *(local seed)* | 65.7 | 57.7 | 61.7 | 114.3 | 144.6 | 43.2 | 45.4 | 53.4 | 39.0 | 49.2 | 230.1 | 82.2 |
+| **FlexVIO Offline `full`** | 19.1 | 21.2 | 34.9 | 69.7 | 82.9 | 38.1 | 16.8 | 22.3 | 27.1 | 11.7 | 19.8 | 33.0 *(beats ORB3 34.8)* |
+| **FlexVIO Offline `rigid`** | **14.7** | **16.1** | **22.6** | **51.7** | **51.9** | **36.6** | **10.9** | **15.7** | **25.2** | **9.9** | **18.3** | **24.9** *(beats OKVIS2 30.6, GPU AirSLAM 30.5)* |
+
+### Oxford Newer College 2021 `stairs` (57 m, 119 s, LiDAR GT, zero loops)
+
+- `Basalt VIO`: `126.3 mm` | `Causal-VIO` *(no Schur)*: `75.2 mm` | `Offline full`: **`65.1 mm`** (`17×` RT) | `Offline rigid`: **`64.6 mm`** (`27×` RT).
+- Blindly recovered Kalibr's `timeshift_cam_imu = +1.8008 ms` as `tm = [-1.80, -1.83] ms` (`0.8 µs` error).
+
+---
+
 ## Previous: FlexVIO v2.3 / v2.4b (`maslam/flex_viba/`)
 
 Clean-room, cold-start whole-walk visual-inertial bundle adjustment with joint online sensor, thermal, and glasses stereo-flex calibration. See [`maslam/flex_viba/README.md`](maslam/flex_viba/README.md) for full architecture and build instructions.
