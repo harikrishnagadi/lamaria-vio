@@ -13,16 +13,16 @@ Clean-room, cold-start whole-walk tri-camera visual-inertial bundle adjustment w
 - **Hybrid Neural Place Recognition & Sparse Rescue ([`hybrid_neural.py`](maslam/flex_viba/hybrid_neural.py), [`place_rec_pgo.py`](maslam/flex_viba/place_rec_pgo.py)):** Preserves sub-pixel RootSIFT odometry while adding MegaLoc global retrieval + sparse batched SuperPoint / CUDA FP16 LightGlue verification (`v5.4`), multi-step FB-KLT 3D loop anchoring, IMU gravity-tilt gating, exact Pairwise Consistency Maximization (PCM) maximum-clique selection, and GNC-Cauchy SE(3) PGO pre-alignment.
 - **Newtonian Moving-Cabin Visual Decoupling (`v5.2`):** Bias-corrected visual-inertial impulse detection (`NI-CABIN`) + teleport-PGO detection isolate enclosed moving-vehicle segments (trams/trains), decoupling moving-cabin visual observations while keeping full $1.0\times$ calibrated dual-IMU inertial integration across the transit.
 
-### Live LaMAria Public Leaderboard (`FlexVIO v5.2`, 63/63 Test Walks, 18 Dec 2026)
+### Live LaMAria Public Leaderboard (`FlexVIO`, 63/63 Test Walks, 21 Dec 2026)
 
-| Category | `FlexVIO v3.3` | `FlexVIO v5.0` | **`FlexVIO v5.2`** | Rank | Highlights |
+| Category | `FlexVIO v5.0` | `FlexVIO v5.2` | **`FlexVIO` (`21 Dec`)** | Rank | Highlights |
 |---|---:|---:|---:|---:|---|
-| **Short** (18 walks) | 88.2 | 90.5 | **91.6** *(+1.1)* | **#2** *(of 69)* | `R@5m = 100.0%`; #1 on `1_2`, `1_7`, `1_10`, `1_12`; `1_4` `64.0 → 85.4 (+21.4, #4)` |
-| **Medium** (10 walks) | 72.1 | 78.8 | **78.8** | #16 | `R@5m = 99.9%`; #1 on `2_6`; #2 on `2_7` |
-| **Long** (16 walks) | 76.5 | 79.4 | **79.4** | **#5** | `R@5m = 100.0%`; #1 on `3_1`, `3_5`, `3_7`, `3_10`; #2 on `3_16` |
-| **Low light** (9 walks) | 86.4 | 83.1 | **82.8** *(−0.3)* | #18 | `R@5m = 99.5%`; `4_6` `92.3 → 96.8 (+4.5)` |
-| **Moving platform** (10 walks) | 55.4 | 52.5 | **57.6** *(+5.1)* | **#6** | `5_9` `37.9 → 74.3 (+36.4, #1!)`; `5_7` `49.3 → 65.7 (+16.4)` |
-| **5-Category Average** | 75.72 | 76.86 | **78.04** *(+1.18)* | **#8** *(of 64)* | **#1 Open-Source on LaMAria**; **10 `#1`-in-world sequences** |
+| **Short** (18 walks) | 90.5 | 91.6 (#2) | **91.0** *(−0.6)* | **#4** *(of 69)* | `R@5m = 100.0%`; #1 on `1_7`, `1_10`, `1_12`; #2 on `1_6` |
+| **Medium** (10 walks) | 78.8 | 78.8 (#16) | **77.0** *(−1.8)* | #19 *(tied #17–19)* | `R@5m = 92.3%`; #2 on `2_6`, `2_7`; `2_4` +2.1 |
+| **Long** (16 walks) | 79.4 | 79.4 (#5) | **79.1** *(−0.3)* | **#5** | `R@5m = 95.3%`; #1 on `3_1`, `3_4`, `3_7`, `3_10`; #3 on `3_5`, `3_8` |
+| **Low light** (9 walks) | 83.1 | 82.8 (#18) | **85.6** *(+2.8)* | **#13** | `R@5m = 91.1%`; `4_4` `77.6 → 89.4 (+11.8)`; `4_7` `93.0 → 97.8 (+4.8, #2)` |
+| **Moving platform** (10 walks) | 52.5 | 57.6 (#6) | **61.9** *(+4.3)* | **#5** | `R@1m = 60.6% (#4)`; **`5_5` `2.3 → 57.9 (+55.6, #7!)`**; #3 `5_2` |
+| **5-Category Average** | 76.86 | 78.04 (#8) | **78.92** *(+0.88)* | **#4** *(of 64)* | **14 podium walks** (7× `#1`, 4× `#2`, 3× `#3`); beats `CalibNeuralSLAM` (78.74) & `Sinanju` (78.30) |
 
 ### Local Validation (`R_12_10cp`, `sequence_3_18`, `sequence_4_10`)
 

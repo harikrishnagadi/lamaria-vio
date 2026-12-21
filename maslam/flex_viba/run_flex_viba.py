@@ -171,8 +171,6 @@ def main():
     t0 = time.time()
     seq_dir = Path(args.data_root) / args.seq
     sd_dir = (Path(args.sd_root) / args.seq) if args.fisheye else None
-    if sd_dir is not None and not sd_dir.is_dir():
-        raise FileNotFoundError(f"--fisheye requested but {sd_dir} not found")
     vio_tum = Path(args.vio_tum) if args.vio_tum else (Path(args.vio_dir) / f"{args.seq}.tum")
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -180,6 +178,9 @@ def main():
     nfeat = args.nfeat if args.nfeat is not None else (1000 if args.fisheye else 1200)
     pkt = out_dir / f"{args.seq}{('_' + args.pkt_tag) if args.pkt_tag else ''}.bin"
     if args.rebuild_packet or not pkt.is_file():
+        # Frames are only needed to build the packet; a cached Tier-1 packet solves without them.
+        if sd_dir is not None and not sd_dir.is_dir():
+            raise FileNotFoundError(f"--fisheye requested but {sd_dir} not found")
         will_aug_rgb = (sd_dir is not None and (not args.no_rgb) and (sd_dir / "cam2" / "data.csv").is_file())
         slam_sift = build_tracks.build_packet(
             seq_dir, vio_tum, pkt,

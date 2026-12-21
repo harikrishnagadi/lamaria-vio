@@ -240,6 +240,8 @@ struct Obs {
     double w;
 };
 
+static constexpr double LM_SPLIT_OBS_W = 4.0;  // per-observation cost relative to one Schur block pair
+
 struct CandObs {
     int kf;
     int cam;
@@ -1475,6 +1477,29 @@ int main(int argc, char **argv) {
     double last_imu0_cost = 0.0, last_imu1_cost = 0.0;
     double last_imu0_g = 0.0, last_imu0_a = 0.0, last_imu1_g = 0.0, last_imu1_a = 0.0;
     double last_pri_bias = 0.0, last_pri_extr = 0.0, last_pri_foc = 0.0, last_pri_gl = 0.0;
+    // Work-balanced landmark split for the thread pools: equal-count slices left one thread with
+    // most of the work (early landmarks have the long tracks). Deterministic for a given thread count.
+    // quad=true adds the Schur-complement cost, which grows with the square of the track's keyframes.
+    auto lm_split = [&](const vector<Obs> &cur_obs, const vector<vector<int>> &lm_obs, int nt, bool quad) {
+        int n_lm = (int)lm_obs.size();
+        vector<double> cum(n_lm + 1, 0.0);
+        for (int j = 0; j < n_lm; j++) {
+            const auto &ol = lm_obs[j];
+            double w = 1.0 + LM_SPLIT_OBS_W * (double)ol.size();
+            if (quad) {
+                int d = 0, prev = -1;
+                for (int oidx : ol) { int kf = cur_obs[oidx].kf; d += (kf != prev); prev = kf; }
+                w += 0.5 * d * (d + 1);
+            }
+            cum[j + 1] = cum[j] + w;
+        }
+        vector<int> b(nt + 1, n_lm);
+        b[0] = 0;
+        for (int t = 1; t < nt; t++)
+            b[t] = (int)(lower_bound(cum.begin(), cum.end(), cum[n_lm] * t / nt) - cum.begin());
+        return b;
+    };
+
     auto evaluate_and_linearize = [&](
         const State &S,
         const vector<Obs> &cur_obs,
@@ -1549,11 +1574,12 @@ int main(int argc, char **argv) {
             }
         }
 
+        const vector<int> lm_bounds = lm_split(cur_obs, lm_obs, nthreads, build_system);
         vector<double> t_vis_cost(nthreads, 0.0);
 
         auto vis_worker = [&](int tid) {
-            int j0 = (n_lm * tid) / nthreads;
-            int j1 = (n_lm * (tid + 1)) / nthreads;
+            int j0 = lm_bounds[tid];
+            int j1 = lm_bounds[tid + 1];
             double local_cost = 0.0;
             double *vals = nullptr;
             double *rhs_t = nullptr;
@@ -2788,6 +2814,7 @@ int main(int argc, char **argv) {
                                 int loss_mode, double loss_scale, PassWorkspace &ws, int inner_iters = 2) {
         int n_lm = (int)lm_obs.size();
         int nthreads = max(1, cfg.threads);
+        const vector<int> lm_bounds = lm_split(cur_obs, lm_obs, nthreads, false);
         const M3 RB0_T = RB0.transpose();
         const M3 Rf2_T = S.R_f2.transpose();
         M3 *R_cw_p = ws.R_cw.data();
@@ -2813,8 +2840,8 @@ int main(int argc, char **argv) {
             }
         }
         auto worker = [&](int tid) {
-            int j0 = (n_lm * tid) / nthreads;
-            int j1 = (n_lm * (tid + 1)) / nthreads;
+            int j0 = lm_bounds[tid];
+            int j1 = lm_bounds[tid + 1];
             const double z0 = (cam_model == 0) ? 0.05 : 0.02;
             const double z1 = (cam_model == 0) ? 0.20 : 0.10;
             const double dz_c = z1 - z0;
